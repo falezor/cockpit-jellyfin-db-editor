@@ -38,6 +38,30 @@ installer confirmations. Reload Cockpit after finishing any pending edits.
   files with compatible builds of [Jellyfin DB Editor](https://github.com/falezor/Jellyfin-Database-editor).
 - Inspect service status and operation history. Each account has its own settings.
 
+## Screenshots
+
+Screenshots coming soon.
+
+<!-- Remove the line above when adding the first screenshot.
+     Paste each image below its matching comment in GitHub's README editor.
+     Hide account names, server addresses and private paths before uploading. -->
+
+<!-- 01 · Media library and sidebar -->
+
+<!-- 02 · Metadata editor -->
+
+<!-- 03 · Library scan and missing media -->
+
+<!-- 04 · Compare changes before upload -->
+
+<!-- 05 · Backups and .jfbackup exchange -->
+
+<!-- 06 · Operation history -->
+
+<!-- 07 · Server diagnostics -->
+
+<!-- 08 · GUI and terminal installers -->
+
 ## Before changing a server
 
 This independent plugin targets a local `jellyfin.service` managed by systemd.
