@@ -22,11 +22,12 @@ sha256sum --check --ignore-missing SHA256SUMS
 For SSH, start the interactive menu as a regular user.
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh --menu
+bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh
 ```
 
-For the desktop, mark the AppImage executable and launch it. GTK 3 and
-PyGObject provide the graphical chooser. Keep a terminal available for
+The CLI always starts in a terminal by default, including on WSLg.
+For the desktop, mark the AppImage executable and launch it. It opens a
+GTK 3 window with PyGObject or falls back to the terminal. Keep a terminal available for
 installer confirmations. Reload Cockpit after finishing any pending edits.
 
 ## What you can do

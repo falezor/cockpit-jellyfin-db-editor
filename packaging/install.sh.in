@@ -249,7 +249,7 @@ menu() {
         fi
     elif [[ $action == --gui ]]; then
         die "GTK 3 and Python GObject with a graphical session are required. Try --menu."
-    elif [[ $action == --auto && ! -t 0 && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+    elif [[ ! -t 0 && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} && ( $action == --auto || /dev/stdin -ef /dev/null ) ]]; then
         open_terminal --menu
         return
     else
@@ -285,7 +285,7 @@ menu() {
 }
 main() {
     [[ $# -le 1 ]] || { usage; exit 2; }
-    action=${1:---auto}
+    action=${1:---menu}
     case "$action" in
         --help|-h) usage; return ;;
         --auto|--gui|--menu|--check|--install|--update|--uninstall|--verify) ;;

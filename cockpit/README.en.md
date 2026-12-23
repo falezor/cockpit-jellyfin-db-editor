@@ -14,7 +14,7 @@ unsent edits. Wait for any server operation to finish. Download the bundled
 installer from the [official release](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.0) and run
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh --menu
+bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh
 ```
 
 This installer selects APT, DNF, Zypper or Pacman on recognized hosts.
@@ -23,8 +23,10 @@ Package dependencies may require network access. On x86-64 Linux, mark
 `Cockpit-Jellyfin-GUI-Installer-1.0.0-x86_64.AppImage` executable
 and double-click it as a regular user.
 Use `--appimage-extract-and-run` if FUSE is unavailable. The AppImage wraps
-the same bundled installer. The desktop chooser uses GTK 3 and Python GObject. SSH sessions
-use whiptail or a numbered list. Force a mode with `--gui` or `--menu`.
+the same bundled installer. The CLI script defaults to the terminal even on
+desktops and WSLg. The AppImage tries GTK 3 with Python GObject first and
+falls back to the terminal menu (whiptail or a numbered list) when unavailable.
+Force a mode with `--gui` or `--menu`.
 Check results stay in the window. Press Enter to return from a terminal check.
 Confirm sudo and package manager prompts in the terminal.
 Use the script for the target version. Direct actions include `--check` for

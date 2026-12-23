@@ -37,6 +37,8 @@ set -eu
 dir=$(mktemp -d /tmp/cockpit-jf-run.XXXXXXXX)
 trap 'rm -rf -- "$dir"' EXIT
 install -m 600 "$APPDIR/install-bundled.sh" "$APPDIR/cockpit-jf.png" "$dir/"
+# Only the graphical entry point should probe GTK before the terminal menu.
+if (( $# == 0 )); then set -- --auto; fi
 /bin/bash "$dir/install-bundled.sh" "$@"
 EOF
 chmod 755 "$app/AppRun"

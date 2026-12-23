@@ -14,7 +14,7 @@ Zakończ edycję i poczekaj na zakończenie operacji serwera. Pobierz z
 plik `Cockpit-Jellyfin-CLI-Installer-1.0.0.sh`. Wykonaj w katalogu pobierania
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh --menu
+bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh
 ```
 
 Na pulpicie Linux x86-64 można też nadać plikowi
@@ -22,9 +22,11 @@ Na pulpicie Linux x86-64 można też nadać plikowi
 i uruchomić go dwuklikiem. W razie problemu z FUSE uruchom go z opcją
 `--appimage-extract-and-run`. Oba pliki zawierają te same paczki.
 
-Uruchom instalator bez sudo. Na pulpicie z GTK 3 i PyGObject
-pojawi się okno wyboru. Przez SSH dostępne jest menu whiptail lub prosta
-lista numerowana. Opcje `--gui` i `--menu` wymuszają konkretny widok.
+Uruchom instalator bez sudo. Skrypt CLI domyślnie pokazuje menu terminalowe
+również na pulpicie i w WSLg. AppImage najpierw próbuje otworzyć okno GTK 3
+przez PyGObject. Jeśli grafika jest niedostępna, przechodzi do menu
+terminalowego (whiptail lub lista numerowana). Opcje `--gui` i `--menu`
+wymuszają konkretny widok.
 Wyniki kontroli pozostają w oknie. W menu terminalowym Enter pozwala wrócić
 do wyboru akcji. Instalacja, aktualizacja i usuwanie wymagają terminala
 do potwierdzenia sudo i operacji menedżera pakietów.

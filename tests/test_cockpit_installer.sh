@@ -6,6 +6,17 @@ sha256sum --check SHA256SUMS
 for script in Cockpit-Jellyfin-CLI-Installer-*.sh; do
     bash -n "$script"
     bash "$script" --help
+    # A display must not change the default CLI action. No real GUI is needed.
+    (
+        source <(sed '$d' "$script")
+        export DISPLAY=:12345
+        desktop_menu() { return 0; }
+        [[ $(printf '\n' | main) == *"1) "* ]]
+        [[ $(printf '\n' | main --auto) != *"1) "* ]]
+        desktop_menu() { return 1; }
+        open_terminal() { echo "fallback $1"; }
+        [[ $(main --auto </dev/null) == *"fallback --menu"* ]]
+    )
     if bash "$script" --invalid >/dev/null 2>&1; then exit 1; fi
     (
         # Load the generated functions without invoking main.
