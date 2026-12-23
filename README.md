@@ -40,8 +40,6 @@ installer confirmations. Reload Cockpit after finishing any pending edits.
 
 ## Screenshots
 
-Screenshots coming soon.
-
 <img width="1865" height="727" alt="image" src="https://github.com/user-attachments/assets/5be3636f-b1d7-4134-a685-5e88d54bd3b6" />
 
 
