@@ -42,25 +42,27 @@ installer confirmations. Reload Cockpit after finishing any pending edits.
 
 Screenshots coming soon.
 
-<!-- Remove the line above when adding the first screenshot.
-     Paste each image below its matching comment in GitHub's README editor.
-     Hide account names, server addresses and private paths before uploading. -->
+<img width="1865" height="727" alt="image" src="https://github.com/user-attachments/assets/5be3636f-b1d7-4134-a685-5e88d54bd3b6" />
 
-<!-- 01 · Media library and sidebar -->
 
-<!-- 02 · Metadata editor -->
+<img width="1032" height="841" alt="image" src="https://github.com/user-attachments/assets/1a1e392d-bb01-474c-9568-59ff7d18e563" />
 
-<!-- 03 · Library scan and missing media -->
+<img width="747" height="786" alt="image" src="https://github.com/user-attachments/assets/4d238f10-fa2c-4e64-a8ed-60c1639e3a2a" />
 
-<!-- 04 · Compare changes before upload -->
+<img width="490" height="224" alt="image" src="https://github.com/user-attachments/assets/203c2a6c-be8f-4bf7-9d06-94f50996f281" />
 
-<!-- 05 · Backups and .jfbackup exchange -->
+<img width="686" height="211" alt="image" src="https://github.com/user-attachments/assets/478e9f51-d098-48be-8cf8-673e4cbeaf71" />
 
-<!-- 06 · Operation history -->
+<img width="1030" height="622" alt="image" src="https://github.com/user-attachments/assets/943e87f3-50ad-4777-8272-acbabdb6d4f0" />
 
-<!-- 07 · Server diagnostics -->
+<img width="677" height="491" alt="image" src="https://github.com/user-attachments/assets/e7074e6c-f3fd-4758-92c1-d09f4478b333" />
 
-<!-- 08 · GUI and terminal installers -->
+<img width="679" height="781" alt="image" src="https://github.com/user-attachments/assets/24cf24c3-a889-45cc-ab29-12c385cedf29" />
+
+<img width="429" height="497" alt="image" src="https://github.com/user-attachments/assets/f6066928-0d47-4360-855c-82e7dada9958" />
+
+<img width="1118" height="629" alt="image" src="https://github.com/user-attachments/assets/f60df466-29b9-4f9f-a42a-aca2b65fb3d8" />
+
 
 ## Before changing a server
 
