@@ -15,12 +15,19 @@ ui="$stage/usr/share/cockpit/jellyfin-db-editor"
 install -d "$stage/DEBIAN" "$ui" "$stage/usr/lib/$name" "$stage/usr/share/doc/$name"
 install -m 644 manifest.json index.html index.js style.css "$ui/"
 sed -i "s|<small id=\"version\"></small>|<small id=\"version\">$version</small>|" "$ui/index.html"
-install -m 644 diagnostics.py library.py admin.py jf_backup.py "$stage/usr/lib/$name/"
+install -m 644 diagnostics.py library.py admin.py jf_backup.py updates.py "$stage/usr/lib/$name/"
 install -m 644 "$root/LICENSE" "$stage/usr/share/doc/$name/copyright"
 install -m 644 README.md "$stage/usr/share/doc/$name/README.md"
 install -m 644 README.en.md "$stage/usr/share/doc/$name/README.en.md"
 cat <<EOF | gzip -9n > "$stage/usr/share/doc/$name/changelog.gz"
 $name ($deb_version) unstable; urgency=medium
+
+  * Check stable releases daily and verify updates before installation.
+  * Require administrative access and lock out concurrent server operations.
+
+ -- falezor <falezor@users.noreply.github.com>  $(LC_ALL=C date -R)
+
+$name (1.0.0) unstable; urgency=medium
 
   * First stable release for local Jellyfin servers managed by systemd.
   * Ship separate GUI AppImage and CLI installers with the same packages.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 · 2026-12-23
+
+- Check public stable releases daily per Cockpit account, with manual checks and an opt-out.
+- Review release notes and confirm installation with Cockpit administrative access.
+- Verify the release and embedded native package before updating under the server operation lock. Reload the plugin when ready.
+
 ## 1.0.0 · 2026-12-23
 
 First stable release of Jellyfin DB Editor for Cockpit.

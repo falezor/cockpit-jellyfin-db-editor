@@ -758,7 +758,7 @@ def compare_databases(directory, left, right, account):
 def perform(action, name="", actor="", plan=None):
     if os.geteuid() != 0 or action not in ("start", "stop", "backup", "list", "restore", "deleteBackup",
                                           "upload", "status", "history", "compare", "importBackup",
-                                          "downloadBackup", "retention"):
+                                          "downloadBackup", "retention", "pluginUpdate"):
         raise PermissionError("Cockpit administrative access required")
     BACKUPS.mkdir(mode=0o700, exist_ok=True)
     info = BACKUPS.lstat()
@@ -779,6 +779,9 @@ def perform(action, name="", actor="", plan=None):
             if action in ("importBackup", "downloadBackup"):
                 raise RuntimeError("Another operation is running")
             return {"busy": True}
+        if action == "pluginUpdate":
+            updates = runpy.run_path(str(HERE / "updates.py"))
+            return updates["install"](name, plan)
         if action in ("start", "stop", "backup", "deleteBackup", "importBackup", "downloadBackup", "retention"):
             record = dict(action=action, actor=actor, started=time.time())
             try:

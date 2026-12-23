@@ -1,4 +1,4 @@
-# Jellyfin DB Editor dla Cockpita 1.0.0
+# Jellyfin DB Editor dla Cockpita 1.0.1
 
 [English instructions](README.en.md)
 
@@ -7,18 +7,32 @@ i pobierz go poza serwer. Pakiet wymaga Cockpita, Pythona 3.10 lub nowszego
 i systemd. Pillow zapewnia miniaturki. Wtyczka korzysta z lokalnej usługi
 `jellyfin.service`. Nie obsługuje kontenerów ani zdalnych serwerów Jellyfina.
 
+## Aktualizacje wtyczki
+
+Wersję 1.0.0 zaktualizuj jednorazowo instalatorem. Od wersji 1.0.1 panel
+**Aktualizacje** sprawdza stabilne wydania na GitHubie co 24 godziny przy
+otwartej stronie lub po powrocie. Każde konto może wyłączyć tę funkcję lub
+sprawdzić wydania ręcznie. Serwer nie wysyła do GitHuba danych z bazy.
+
+Zamknij kopię roboczą i włącz dostęp administracyjny w Cockpicie. Potwierdź
+wersję i poczekaj na przycisk **Wczytaj wtyczkę ponownie**. Serwer weryfikuje
+SHA-256 instalatora oraz pakietu DEB, RPM lub Arch i aktualizuje pakiet pod
+tą samą blokadą, której używają backup i przywracanie. Jellyfin działa dalej.
+Pozostali administratorzy powinni zakończyć pracę przed odświeżeniem panelu.
+Jeśli brakuje zależności, użyj zwykłego instalatora i sprawdź komunikaty.
+
 ## Instalator uniwersalny
 
 Zakończ edycję i poczekaj na zakończenie operacji serwera. Pobierz z
-[wydania 1.0.0](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.0)
-plik `Cockpit-Jellyfin-CLI-Installer-1.0.0.sh`. Wykonaj w katalogu pobierania
+[wydania 1.0.1](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.1)
+plik `Cockpit-Jellyfin-CLI-Installer-1.0.1.sh`. Wykonaj w katalogu pobierania
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh
+bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh
 ```
 
 Na pulpicie Linux x86-64 można też nadać plikowi
-`Cockpit-Jellyfin-GUI-Installer-1.0.0-x86_64.AppImage` prawo wykonywania
+`Cockpit-Jellyfin-GUI-Installer-1.0.1-x86_64.AppImage` prawo wykonywania
 i uruchomić go dwuklikiem. W razie problemu z FUSE uruchom go z opcją
 `--appimage-extract-and-run`. Oba pliki zawierają te same paczki.
 
@@ -52,7 +66,7 @@ Pakiet jest przeznaczony dla lokalnej usługi Jellyfina zarządzanej przez syste
 Przy samodzielnym budowaniu na Debianie lub Ubuntu możesz użyć lokalnej paczki
 
 ```sh
-sudo apt install ./cockpit-jellyfin-db-editor_1.0.0_all.deb
+sudo apt install ./cockpit-jellyfin-db-editor_1.0.1_all.deb
 ```
 
 Po aktualizacji odśwież stronę Cockpita. Przed przeładowaniem zakończ pracę
@@ -85,7 +99,7 @@ Historia jest odczytywana na żądanie po 50 wpisów. Baza historii ma limit
 Cockpita i służy wyłącznie do identyfikacji operacji.
 
 Wybierz Odinstaluj w instalatorze lub wykonaj
-`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh --uninstall`.
+`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh --uninstall`.
 Usunięcie pakietu pozostawia dane Jellyfina, backupy, historię i ustawienia.
 
 W trybie administratora odświeżanie statusu sprawdza też, czy inna sesja

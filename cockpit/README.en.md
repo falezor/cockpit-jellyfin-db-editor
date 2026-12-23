@@ -1,26 +1,40 @@
-# Jellyfin DB Editor for Cockpit 1.0.0
+# Jellyfin DB Editor for Cockpit 1.0.1
 
 [Polska instrukcja](README.md)
 
-Version 1.0.0 targets a local Jellyfin server managed by
+Version 1.0.1 targets a local Jellyfin server managed by
 `jellyfin.service`. Containerized and remote Jellyfin instances are outside
 the scope of this release. Install Cockpit and Python 3.10 or later on a systemd host.
 Pillow provides thumbnails. The RPM and Arch packages are experimental.
+
+## Plugin updates
+
+Upgrade from 1.0.0 using either installer once. From 1.0.1, **Updates** checks
+public stable releases on GitHub every 24 hours while the page is open or
+when you return. Each server account can opt out or check manually.
+Only the server contacts GitHub. No database or library data is sent.
+
+Close your working copy and enable Cockpit administrative access to install.
+Confirm the version and wait for **Reload plugin**. The server verifies the
+release SHA-256 and the embedded DEB, RPM or Arch package, then uses the
+native package manager under the same lock as backup and restore. Jellyfin
+keeps running. Other admins should finish their work before reloading.
+If dependencies are missing, use the normal installer and check its output.
 
 ## Install or upgrade
 
 Finish any pending work before updating. Reloading the page discards
 unsent edits. Wait for any server operation to finish. Download the bundled
-installer from the [official release](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.0) and run
+installer from the [official release](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.1) and run
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh
+bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh
 ```
 
 This installer selects APT, DNF, Zypper or Pacman on recognized hosts.
 All packages are embedded and checked against a SHA-256 hash in the script.
 Package dependencies may require network access. On x86-64 Linux, mark
-`Cockpit-Jellyfin-GUI-Installer-1.0.0-x86_64.AppImage` executable
+`Cockpit-Jellyfin-GUI-Installer-1.0.1-x86_64.AppImage` executable
 and double-click it as a regular user.
 Use `--appimage-extract-and-run` if FUSE is unavailable. The AppImage wraps
 the same bundled installer. The CLI script defaults to the terminal even on
@@ -47,7 +61,7 @@ on an Ubuntu server. Other distributions and ARM hardware need validation.
 For manual installation on Debian or Ubuntu from a local build, run
 
 ```sh
-sudo apt install ./cockpit-jellyfin-db-editor_1.0.0_all.deb
+sudo apt install ./cockpit-jellyfin-db-editor_1.0.1_all.deb
 ```
 
 Reload Cockpit, open Jellyfin DB Editor and check Server diagnostics.
@@ -105,5 +119,5 @@ is reported by the client. Each account stores settings and remembered mounts
 under `~/.config/cockpit-jellyfin-db-editor/`.
 
 Select Uninstall in either installer or use
-`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh --uninstall`.
+`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh --uninstall`.
 Jellyfin data, backups, history and per-account settings remain on disk.

@@ -17,11 +17,22 @@
       </div>
       <div class="actions">
         <strong id="access" role="status">…</strong>
+        <button id="updates" type="button" aria-expanded="false" aria-controls="updatePanel" data-label="updates"></button>
         <button id="settings" aria-haspopup="dialog" data-label="settings" disabled></button>
         <button id="diagnostics" type="button" aria-haspopup="dialog" data-label="diagnostics"></button>
         <button id="refresh" type="button" data-label="refresh"></button>
       </div>
     </header>
+    <section id="updatePanel" hidden>
+      <div class="actions">
+        <label><input id="autoUpdate" type="checkbox" disabled> <span data-label="dailyUpdates"></span></label>
+        <button id="checkUpdate" type="button" data-label="checkUpdate"></button>
+        <button id="installUpdate" type="button" hidden data-label="installUpdate"></button>
+        <button id="reloadUpdate" type="button" hidden data-label="reloadUpdate"></button>
+      </div>
+      <p id="updateStatus" role="status"></p>
+      <details id="releaseDetails" hidden><summary data-label="releaseNotes"></summary><p id="releaseNotes" style="white-space:pre-wrap;overflow-wrap:anywhere"></p></details>
+    </section>
     <p id="status" role="status"></p>
     <section id="summary" hidden>
       <h2>Jellyfin <span id="summary-state"></span></h2>

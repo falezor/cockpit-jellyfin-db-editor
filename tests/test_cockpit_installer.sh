@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
 # Test generated release files without root, a network connection or a live server.
 set -euo pipefail
+helper=$(realpath "$(dirname "$0")/../cockpit/updates.py")
 cd "$(realpath "$1")"
 sha256sum --check SHA256SUMS
 for script in Cockpit-Jellyfin-CLI-Installer-*.sh; do
+    python3 -I -B - "$helper" "$script" <<'PY'
+import runpy, sys
+from pathlib import Path
+unpack = runpy.run_path(sys.argv[1])["unpack"]
+for family, pattern in (("deb","*.deb"),("rpm","*.rpm"),("arch","*.pkg.tar.zst")):
+    native, = Path.cwd().glob(pattern)
+    assert unpack(Path(sys.argv[2]).read_bytes(), family) == native.read_bytes()
+PY
     bash -n "$script"
     bash "$script" --help
     # A display must not change the default CLI action. No real GUI is needed.

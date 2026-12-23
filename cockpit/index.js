@@ -3,6 +3,21 @@
 const language = window.cockpit?.language || navigator.language;
 let polish = language.toLowerCase().startsWith("pl");
 const strings = {
+    updates: ["Updates", "Aktualizacje"],
+    dailyUpdates: ["Check GitHub every 24 hours", "Sprawdzaj GitHub co 24 godziny"],
+    checkUpdate: ["Check now", "Sprawdź teraz"],
+    installUpdate: ["Update plugin", "Zaktualizuj wtyczkę"],
+    reloadUpdate: ["Reload plugin", "Wczytaj wtyczkę ponownie"],
+    releaseNotes: ["Release notes", "Opis wydania"],
+    checkingUpdate: ["Checking GitHub…", "Sprawdzanie GitHuba…"],
+    updateAvailable: ["Update available", "Dostępna aktualizacja"],
+    currentUpdate: ["No newer release", "Brak nowszego wydania"],
+    updateError: ["Cannot verify the release. Check the connection and retry.", "Nie udało się zweryfikować wydania. Sprawdź połączenie i spróbuj ponownie."],
+    updateWait: ["Close the working copy and finish active operations first.", "Najpierw zamknij kopię roboczą i zakończ trwające operacje."],
+    updatePrompt: ["Install the verified package for all Cockpit users? Jellyfin will keep running.", "Zainstalować zweryfikowany pakiet dla wszystkich użytkowników Cockpita? Jellyfin będzie działać dalej."],
+    installingUpdate: ["Verifying and installing…", "Trwa weryfikacja i instalacja…"],
+    updateFailed: ["Update not confirmed. Check the installed version and package manager.", "Nie potwierdzono aktualizacji. Sprawdź zainstalowaną wersję i menedżer pakietów."],
+    updateDone: ["Installed. Reload the plugin.", "Zainstalowano. Wczytaj wtyczkę ponownie."],
     importBackup: ["Import backup", "Importuj backup"],
     imported: ["Imported", "Zaimportowany"],
     downloadBackup: ["Download .db", "Pobierz .db"],
@@ -297,6 +312,7 @@ function translate() {
     });
     element("pageCheck").title = label("pageCheck");
     element("pageCheck").setAttribute("aria-label", label("pageCheck"));
+    renderUpdate();
 }
 
 function applyPreferences(values) {
@@ -506,6 +522,7 @@ function uploadControls() {
 }
 
 function serviceControls() {
+    renderUpdate();
     uploadControls();
     element("access").textContent = admin ? "ADMIN" : "USER";
     element("access").dataset.admin = String(admin);
@@ -1053,10 +1070,81 @@ element("decision").addEventListener("close", () => { servicePrompt = false; });
 let channel = null;
 let currentPage = 0;
 let filters = {};
+const updateHelper = ["/usr/bin/python3", "-I", "-B", "/usr/lib/cockpit-jellyfin-db-editor/updates.py"];
+let updateState, updateTimer, updateMessage = "", updating = false, checking = false;
+function updateBlocked() {
+    return !!(channel || acting || jobRunning || transfer || uploading || element("browser").getAttribute("aria-busy") === "true");
+}
+function renderUpdate() {
+    const s = updateState, available = s?.available && updateMessage !== "updateDone";
+    const blocked = updateBlocked();
+    element("updates").textContent = label("updates") + (available ? " ↑ " + s.latest : "");
+    element("autoUpdate").disabled = checking || updating || !s;
+    element("autoUpdate").checked = s?.enabled ?? true;
+    element("checkUpdate").disabled = checking || updating;
+    element("installUpdate").hidden = !available;
+    element("installUpdate").disabled = !admin || checking || updating || blocked;
+    element("reloadUpdate").hidden = updateMessage !== "updateDone";
+    element("reloadUpdate").disabled = blocked;
+    const reason = available && (!admin ? "limited" : blocked ? "updateWait" : "");
+    const message = updateMessage || (s?.error ? "updateError" : available ? "updateAvailable" : s?.latest ? "currentUpdate" : "");
+    element("updateStatus").textContent = [message && label(message), available && s.latest,
+        !updating && reason && label(reason), s?.last && new Date(s.last * 1000).toLocaleString()].filter(Boolean).join(" · ");
+    element("releaseDetails").hidden = !available || !s.notes;
+    if (element("releaseNotes").textContent !== (s?.notes || "")) element("releaseNotes").textContent = s?.notes || "";
+}
+async function checkUpdate(action) {
+    if (checking || updating) return;
+    clearTimeout(updateTimer);
+    checking = true;
+    updateMessage = "checkingUpdate";
+    renderUpdate();
+    try {
+        updateState = JSON.parse(await cockpit.spawn([...updateHelper, action], {err:"message"}));
+        updateMessage = updateState.current !== element("version").textContent ? "updateDone" : "";
+    } catch { updateMessage = "updateError"; }
+    finally {
+        checking = false;
+        renderUpdate();
+        if (updateState?.enabled !== false && updateMessage !== "updateDone")
+            updateTimer = setTimeout(() => checkUpdate("auto"), updateMessage ? 3600000 : (updateState.nextCheck || 86400) * 1000);
+    }
+}
+async function installUpdate(target) {
+    if (!admin || updating || checking || updateBlocked() || target !== updateState || !target.available) return;
+    updating = acting = true;
+    updateMessage = "installingUpdate";
+    serviceControls();
+    element("browser").inert = true;
+    try {
+        const result = JSON.parse(await cockpit.spawn([...updateHelper, "install", target.latest, target.digest],
+            {superuser:"require", err:"message"}));
+        updateMessage = result.busy ? "updateWait" : result.installed === target.latest ? "updateDone" : "updateFailed";
+    } catch { updateMessage = "updateFailed"; }
+    finally {
+        updating = acting = false;
+        element("browser").inert = false;
+        serviceControls();
+    }
+}
+element("updates").onclick = () => {
+    const panel = element("updatePanel");
+    panel.hidden = !panel.hidden;
+    element("updates").setAttribute("aria-expanded", String(!panel.hidden));
+    renderUpdate();
+};
+element("checkUpdate").onclick = () => checkUpdate("check");
+element("autoUpdate").onchange = e => checkUpdate(e.target.checked ? "enable" : "disable");
+element("installUpdate").onclick = () => {
+    const target = updateState;
+    decide(label("installUpdate") + " " + target.latest, label("updatePrompt"), label("installUpdate"), () => installUpdate(target));
+};
+element("reloadUpdate").onclick = () => { if (!updateBlocked()) window.location.reload(); };
 translate();
 observeAccess();
 document.addEventListener("visibilitychange", pollService);
 refresh();
+checkUpdate("auto");
 
 function busy(value) {
     element("settings").disabled = value || !configured;
@@ -1070,6 +1158,7 @@ function busy(value) {
         control.disabled = value;
     }
     element("browser").setAttribute("aria-busy", String(value));
+    renderUpdate();
     if (value) element("prev").disabled = element("next").disabled = true;
 }
 
@@ -1095,6 +1184,7 @@ function resetLibrary(reason = "hint", detail = "") {
     for (const id of ["inputs", "diff"]) element(id).replaceChildren();
     const previous = channel;
     channel = null;
+    renderUpdate();
     previous?.close("terminated");
     element("browser").hidden = element("release").hidden = true;
     element("open").hidden = false;
@@ -1530,7 +1620,7 @@ function renderPage(data) {
 }
 
 function openLibrary() {
-    if (channel) return;
+    if (channel || updating) return;
     filters = {query: "", type: "", group: "", lib: "", problems: false, offset: 0};
     element("open").hidden = true;
     element("release").hidden = false;
@@ -1543,6 +1633,7 @@ function openLibrary() {
             {superuser: false, err: "message"}
         );
         channel = proc;
+        renderUpdate();
         proc.stream(chunk => {
             if (channel !== proc) return;
             buffer += chunk;

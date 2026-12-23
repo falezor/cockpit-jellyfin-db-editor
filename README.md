@@ -3,14 +3,28 @@
 Manage a local Jellyfin library from Cockpit. Edit a private working copy,
 review changes and apply them with Cockpit administrative access.
 
-[Download 1.0.0](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.0) · [English guide](cockpit/README.en.md) · [Polska instrukcja](cockpit/README.md) · [Changelog](CHANGELOG.md)
+[Download 1.0.1](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.1) · [English guide](cockpit/README.en.md) · [Polska instrukcja](cockpit/README.md) · [Changelog](CHANGELOG.md)
+
+## Plugin updates
+
+Upgrade from 1.0.0 using either installer once. From 1.0.1, **Updates** checks
+public stable releases on GitHub every 24 hours while the page is open or
+when you return. Each server account can opt out or check manually.
+Only the server contacts GitHub. No database or library data is sent.
+
+Close your working copy and enable Cockpit administrative access to install.
+Confirm the version and wait for **Reload plugin**. The server verifies the
+release SHA-256 and the embedded DEB, RPM or Arch package, then uses the
+native package manager under the same lock as backup and restore. Jellyfin
+keeps running. Other admins should finish their work before reloading.
+If dependencies are missing, use the normal installer and check its output.
 
 ## Choose one installer
 
 | Environment | File |
 | --- | --- |
-| Linux desktop, x86-64 | `Cockpit-Jellyfin-GUI-Installer-1.0.0-x86_64.AppImage` |
-| Server, SSH or terminal | `Cockpit-Jellyfin-CLI-Installer-1.0.0.sh` |
+| Linux desktop, x86-64 | `Cockpit-Jellyfin-GUI-Installer-1.0.1-x86_64.AppImage` |
+| Server, SSH or terminal | `Cockpit-Jellyfin-CLI-Installer-1.0.1.sh` |
 
 Both installers include DEB, RPM and Arch packages. Download the file and
 `SHA256SUMS` from the same release. Verify that your installer is listed as OK.
@@ -22,7 +36,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 For SSH, start the interactive menu as a regular user.
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.0.sh
+bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh
 ```
 
 The CLI always starts in a terminal by default, including on WSLg.
