@@ -1,0 +1,10 @@
+{
+  "version": "1.0.0",
+  "content-security-policy": "img-src 'self' data:",
+  "menu": {
+    "index": {
+      "label": "Jellyfin DB Editor",
+      "order": 85
+    }
+  }
+}

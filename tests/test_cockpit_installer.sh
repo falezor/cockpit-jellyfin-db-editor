@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Test generated release files without root, a network connection or a live server.
+set -euo pipefail
+cd "$(realpath "$1")"
+sha256sum --check SHA256SUMS
+for script in Cockpit-Jellyfin-CLI-Installer-*.sh; do
+    bash -n "$script"
+    bash "$script" --help
+    if bash "$script" --invalid >/dev/null 2>&1; then exit 1; fi
+    (
+        # Load the generated functions without invoking main.
+        source <(sed '$d' "$script")
+        tmp=$(mktemp -d)
+        trap 'rm -rf -- "$tmp"' EXIT
+        for pair in debian:apt-get ubuntu:apt-get raspbian:apt-get fedora:dnf rocky:dnf \
+                almalinux:dnf opensuse-leap:zypper opensuse-tumbleweed:zypper arch:pacman manjaro:pacman; do
+            select_manager "${pair%:*}"
+            [[ $manager == "${pair#*:}" ]]
+            package=$tmp/$file
+            fetch
+            cmp "$file" "$package"
+            if (expected=invalid; fetch) >/dev/null 2>&1; then exit 1; fi
+            for action in install remove; do
+                # Shadow the selected manager with a recorder.
+                record() { printf '%s\n' "$*" > "$tmp/call"; }
+                apt-get() { record "$@"; }
+                dnf() { record "$@"; }
+                zypper() { record "$@"; }
+                pacman() { record "$@"; }
+                change_package "$action"
+                if [[ $action == install ]]; then
+                    grep -Fq "$package" "$tmp/call"
+                else
+                    grep -Fq "$name" "$tmp/call"
+                fi
+            done
+        done
+        if (select_manager unsupported) >/dev/null 2>&1; then exit 1; fi
+    )
+done
+echo 'Installer selection, package verification and manager dispatch passed.'

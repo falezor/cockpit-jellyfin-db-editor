@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jellyfin DB Editor</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="../base1/cockpit.js"></script>
+  <script defer src="index.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Jellyfin DB Editor <small id="version"></small></h1>
+        <p data-label="readonly"></p>
+      </div>
+      <div class="actions">
+        <strong id="access" role="status">…</strong>
+        <button id="settings" aria-haspopup="dialog" data-label="settings" disabled></button>
+        <button id="diagnostics" type="button" aria-haspopup="dialog" data-label="diagnostics"></button>
+        <button id="refresh" type="button" data-label="refresh"></button>
+      </div>
+    </header>
+    <p id="status" role="status"></p>
+    <section id="summary" hidden>
+      <h2>Jellyfin <span id="summary-state"></span></h2>
+      <dl id="overview"></dl>
+      <div id="service-actions" class="actions">
+        <button id="start" data-label="start" disabled></button>
+        <button id="stop" data-label="stop" disabled></button>
+        <button id="backup" data-label="backup" disabled></button>
+        <button id="list" data-label="list" aria-controls="archives" aria-expanded="false" disabled></button>
+        <button id="history" data-label="history" disabled></button>
+      </div>
+      <p id="accessHint" data-label="limited"></p>
+      <div id="operation" hidden role="status">
+        <strong id="phase"></strong>
+        <small id="operationInfo"></small>
+        <progress id="activity" hidden></progress>
+      </div>
+      <p id="serviceMessage" role="status"></p>
+      <div id="archives" hidden>
+        <header>
+          <h2><span data-label="list"></span> <small id="archiveStats"></small></h2>
+          <button id="importBackup" data-label="importBackup"></button>
+          <input id="backupFile" type="file" accept=".jfbackup,.db,.sqlite,.sqlite3,.bak" hidden>
+        </header>
+        <div id="archiveControls">
+          <label><span data-label="retain"></span> <select id="keep"></select></label>
+          <button id="retention" data-label="retention"></button>
+          <small id="automaticCount"></small>
+        </div>
+        <p data-label="retentionNote"></p>
+        <progress id="transferProgress" hidden></progress>
+        <div id="sources" hidden>
+          <label><span data-label="base"></span><select id="left"></select></label>
+          <label><span data-label="target"></span><select id="right"></select></label>
+          <button id="compareDB" data-label="compareDB"></button>
+        </div>
+        <p data-label="archiveHint"></p>
+        <div id="backups"></div>
+      </div>
+    </section>
+    <section>
+      <h2><span data-label="library"></span>
+        <button id="open" type="button" data-label="open"></button>
+        <button id="release" type="button" data-label="release" hidden></button>
+      </h2>
+      <p id="notice" role="status" data-label="hint"></p>
+      <p id="staleCopy" role="alert" data-label="stale" hidden></p>
+      <div id="sessionBar" hidden class="session">
+        <span data-label="remaining"></span> <strong class="clock"></strong>
+        <button class="extend" data-label="extend"></button>
+      </div>
+      <div id="tools" hidden>
+        <button id="togglePanel" aria-controls="panel"></button>
+        <strong id="dirty" role="status"></strong>
+        <button id="undo" data-label="undo"></button>
+        <button id="compare" data-label="compare"></button>
+        <button id="upload" data-label="upload" disabled></button>
+        <button id="pick" data-label="pick"></button>
+        <button id="clear" data-label="clear"></button>
+        <button id="remove" class="danger"></button>
+      </div>
+      <p id="warning" role="alert"></p>
+      <div id="browser" hidden>
+        <aside id="panel">
+          <label><span data-label="collection"></span><select id="collection"></select></label>
+          <button id="problems" data-label="problems" aria-pressed="false"></button>
+          <label id="issueFilter" hidden><span data-label="issueFilter"></span><select id="issue"></select></label>
+          <button id="scan" data-label="scan" hidden></button>
+          <button id="everything" data-label="everything"></button>
+          <div class="pager">
+            <button id="back" aria-label="Previous">‹</button>
+            <span id="range"></span>
+            <button id="more" aria-label="Next">›</button>
+          </div>
+          <div id="cards"></div>
+        </aside>
+        <div class="records">
+        <div class="actions" id="checks">
+          <button id="disks" data-label="diskCheck"></button>
+          <button id="orphans" data-label="orphans"></button>
+        </div>
+        <h3 id="selection"></h3>
+        <form id="filters">
+          <label><span data-label="search"></span><input id="query" type="search" maxlength="256"></label>
+          <label><span data-label="media"></span><select id="media"></select></label>
+          <button data-label="apply"></button>
+        </form>
+        <div class="pager">
+          <span id="results" role="status"></span>
+          <div class="actions">
+            <button type="button" id="prev" data-label="prev"></button>
+            <button type="button" id="next" data-label="next"></button>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th><input type="checkbox" id="pageCheck"> <span data-label="name"></span></th><th data-label="media"></th><th data-label="location"></th></tr></thead>
+          <tbody id="items"></tbody>
+        </table>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="options" aria-labelledby="settingsTitle">
+    <header>
+      <h2 id="settingsTitle" data-label="settings"></h2>
+      <form method="dialog"><button data-label="close"></button></form>
+    </header>
+    <form id="preferences">
+      <div id="choices"></div>
+      <label><span data-label="customPath"></span>
+        <input name="custom" maxlength="2048" placeholder="/var/lib/jellyfin/data/jellyfin.db">
+      </label>
+      <p data-label="customInfo"></p>
+      <p id="settingsError" role="alert"></p>
+      <div class="actions">
+        <button type="button" id="defaults" data-label="defaults"></button>
+        <button id="saveSettings" data-label="saveSettings"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="record" aria-labelledby="record-title">
+    <header>
+      <h2 id="record-title" data-label="record"></h2>
+      <div class="session" id="editClock" hidden>
+        <strong class="clock"></strong> <button class="extend" data-label="extend"></button>
+      </div>
+      <form method="dialog"><button autofocus data-label="close"></button></form>
+    </header>
+    <section>
+      <img id="poster" alt="" hidden>
+      <form id="editForm">
+        <div id="inputs"></div>
+        <p id="editError" role="alert"></p>
+        <div class="actions">
+          <button id="save" data-label="save"></button>
+          <button type="button" class="danger" id="removeOne" data-label="removeOne"></button>
+        </div>
+      </form>
+      <dl id="fields"></dl>
+    </section>
+  </dialog>
+  <button id="context" hidden class="danger"></button>
+  <dialog id="decision" aria-labelledby="question">
+    <h2 id="question"></h2>
+    <p id="explain"></p>
+    <label id="backupChoice" hidden><input type="checkbox" id="keepBackup" checked><span data-label="keepBackup"></span></label>
+    <p id="noBackup" role="alert" hidden data-label="noBackup"></p>
+    <div class="actions">
+      <form method="dialog"><button autofocus data-label="cancel"></button></form>
+      <button id="confirm" class="danger"></button>
+    </div>
+  </dialog>
+  <dialog id="adminReport" aria-labelledby="reportTitle">
+    <header>
+      <h2 id="reportTitle"></h2>
+      <form method="dialog"><button autofocus data-label="close"></button></form>
+    </header>
+    <p id="historyStatus" role="status"></p>
+    <div id="reportBody"></div>
+  </dialog>
+  <dialog id="sqlDialog" aria-label="SQL">
+    <header>
+      <h2 data-label="sqlTitle"></h2>
+      <form method="dialog"><button data-label="close"></button></form>
+    </header>
+    <p data-label="sqlHelp"></p>
+    <textarea id="statement" aria-label="SQL" rows="5" maxlength="16000" spellcheck="false">SELECT Type, COUNT(*) AS Total
+FROM BaseItems
+GROUP BY Type
+ORDER BY Total DESC</textarea>
+    <div class="actions">
+      <button id="runSQL" data-label="runSQL"></button>
+      <button id="script" data-label="script"></button>
+      <button id="download" data-label="download" hidden></button>
+    </div>
+    <p id="sqlNotice" role="status"></p>
+    <div id="sqlOutput"></div>
+  </dialog>
+  <dialog id="inspection" aria-labelledby="inspectionTitle">
+    <header>
+      <h2 id="inspectionTitle"></h2>
+      <form method="dialog"><button autofocus data-label="close"></button></form>
+    </header>
+    <p id="inspectionNote"></p>
+    <dl id="inspectionRows"></dl>
+    <button class="danger" id="clean" data-label="clean"></button>
+  </dialog>
+  <dialog id="comparison" aria-labelledby="diffTitle">
+    <header>
+      <h2 id="diffTitle" data-label="diffTitle"></h2>
+      <form method="dialog"><button autofocus data-label="close"></button></form>
+    </header>
+    <div class="pager">
+      <button id="earlier" data-label="prev"></button>
+      <span id="diffRange"></span>
+      <button id="later" data-label="next"></button>
+    </div>
+    <div id="diff"></div>
+  </dialog>
+  <dialog id="details" aria-labelledby="title">
+    <header>
+      <h2 id="title" data-label="diagnostics"></h2>
+      <div class="actions">
+        <button id="recheck" type="button" data-label="refresh"></button>
+        <form method="dialog"><button autofocus data-label="close"></button></form>
+      </div>
+    </header>
+    <p id="detail-status" role="status"></p>
+    <div id="report" hidden>
+      <section>
+        <h2>Jellyfin <span id="state"></span></h2>
+        <dl id="service"></dl>
+      </section>
+      <section>
+        <h2 data-label="database"></h2>
+        <dl id="database"></dl>
+      </section>
+      <section>
+        <h2 data-label="volumes"></h2>
+        <dl id="volumes"></dl>
+      </section>
+    </div>
+  </dialog>
+</body>
+</html>

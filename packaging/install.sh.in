@@ -1,0 +1,351 @@
+#!/usr/bin/env bash
+# Generated per release. Checksums are pinned to this copy of the installer.
+set -euo pipefail
+locale_name=${LC_ALL:-${LC_MESSAGES:-${LANG:-C}}}
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+umask 022
+name=cockpit-jellyfin-db-editor
+version='@VERSION@'
+die() { echo "Error: $*" >&2; exit 1; }
+usage() {
+    echo "Usage: bash $0 [--gui | --menu | --check | --install | --update | --uninstall | --verify]"
+    echo "Use the installer from the desired release. --verify checks its package without installing."
+}
+select_manager() {
+    case "$1" in
+        ubuntu|debian|linuxmint|raspbian|neon|pop|elementary|zorin) manager=apt-get; family=deb ;;
+        fedora|rhel|centos|rocky|almalinux|ol) manager=dnf; family=rpm ;;
+        opensuse|opensuse-leap|opensuse-tumbleweed) manager=zypper; family=rpm ;;
+        arch|manjaro|endeavouros) manager=pacman; family=arch ;;
+        *) die "Unsupported distribution: $1" ;;
+    esac
+    case "$family" in
+        deb) file='@deb@'; expected='@debHash@' ;;
+        rpm) file='@rpm@'; expected='@rpmHash@' ;;
+        arch) file='@arch@'; expected='@archHash@' ;;
+    esac
+}
+payload() {
+    case "$family" in
+# @PAYLOAD@
+    *) die "No bundled package for $family" ;;
+    esac
+}
+fetch() {
+    payload | base64 -d > "$package"
+    printf '%s  %s\n' "$expected" "$package" | sha256sum --check --status || die "SHA-256 mismatch. Installation cancelled."
+    echo "SHA-256 OK: $file"
+}
+change_package() {
+    case "$manager:$1" in
+        apt-get:install) apt-get install "$package" ;;
+        apt-get:remove) apt-get remove "$name" ;;
+        dnf:install) dnf install "$package" ;;
+        dnf:remove) dnf remove --noautoremove "$name" ;;
+        zypper:install) zypper install "$package" ;;
+        zypper:remove) zypper remove "$name" ;;
+        pacman:install) pacman -U "$package" ;;
+        pacman:remove) pacman -R "$name" ;;
+        *) die "Unsupported operation" ;;
+    esac
+}
+check_host() {
+    local service account uid db
+    command -v "$manager" >/dev/null || die "Missing $manager"
+    [[ -d /run/systemd/system && -x /usr/bin/systemd-run ]] || die "A host running systemd is required."
+    service=$(systemctl show jellyfin.service -p LoadState --value) || die "Cannot query Jellyfin."
+    [[ $service == loaded ]] || die "Expected local jellyfin.service (state: $service)."
+    account=$(systemctl show jellyfin.service -p User --value)
+    uid=$(id -u -- "$account" 2>/dev/null) || die "Unknown Jellyfin service account."
+    [[ $uid != 0 ]] || die "Expected a non-root Jellyfin service account."
+    echo "Jellyfin: $(systemctl show jellyfin.service -p ActiveState --value) ($account)"
+    if command -v cockpit-bridge >/dev/null; then echo 'Cockpit bridge detected'
+    else echo 'Cockpit bridge missing. Check Cockpit installation and package dependencies.'; fi
+    [[ -x /usr/bin/python3 ]] || die "Python 3.10+ required"
+    /usr/bin/python3 -I -B -c 'import sys,sqlite3; sys.exit(sys.version_info < (3,10))' || die "Python 3.10+ with SQLite required"
+    /usr/bin/python3 -I -B -c 'import PIL' 2>/dev/null || echo "Pillow missing. Check thumbnail support after installation."
+    db=$(/usr/bin/python3 -I -B - <<'PY'
+import re, shlex
+from pathlib import Path
+root = Path('/var/lib/jellyfin')
+for config in ('/etc/default/jellyfin', '/etc/sysconfig/jellyfin'):
+    path = Path(config)
+    if not path.is_file():
+        continue
+    for line in reversed(path.read_text().splitlines()):
+        match = re.match(r'^\s*(?:export\s+)?JELLYFIN_DATA_DIR\s*=(.*)$', line)
+        if match:
+            parts = shlex.split(match[1], comments=True)
+            if len(parts) == 1 and parts[0].startswith('/') and not re.search(r'[$\x60\x00]',parts[0]):
+                root = Path(parts[0])
+            break
+    break
+print(root / 'data/jellyfin.db')
+PY
+)
+    if [[ -f $db ]]; then echo "Database: $db"
+    else echo "Warning: cannot see $db. Check Server diagnostics before use."; fi
+}
+desktop_menu() {
+    /usr/bin/python3 -I -B - "$0" "$title" "$summary" "$prompt" "$cancel" "$proceed" "${labels[@]}" <<'PY'
+import os, shutil, sys
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gio, GLib
+script, title, summary, prompt, cancel, proceed, *labels = sys.argv[1:]
+pl = cancel == "Anuluj"
+def tr(en, pol):
+    return pol if pl else en
+dialog = Gtk.Dialog(title=title)
+icon = os.path.join(os.path.dirname(script), 'cockpit-jf.png')
+if os.path.isfile(icon):
+    dialog.set_icon_from_file(icon)
+dialog.set_position(Gtk.WindowPosition.CENTER)
+dialog.set_resizable(False)
+dialog.add_button(tr("Close", "Zamknij"), Gtk.ResponseType.CANCEL)
+go = dialog.add_button(proceed, Gtk.ResponseType.OK)
+box = dialog.get_content_area()
+box.set_border_width(20)
+box.set_spacing(10)
+box.set_size_request(480, -1)
+heading = Gtk.Label(xalign=0)
+heading.set_markup('<big><b>Jellyfin DB Editor</b>  ·  Cockpit</big>')
+box.pack_start(heading, False, False, 0)
+for text in (summary, prompt):
+    label = Gtk.Label(label=text, xalign=0)
+    box.pack_start(label, False, False, 0)
+box.pack_start(Gtk.Separator(), False, False, 4)
+buttons = []
+for text in labels:
+    button = Gtk.RadioButton.new_with_label_from_widget(buttons[0] if buttons else None, text)
+    box.pack_start(button, False, False, 0)
+    buttons.append(button)
+status = Gtk.Label(xalign=0)
+status.set_line_wrap(True)
+status.set_max_width_chars(55)
+box.pack_start(status, False, False, 0)
+result = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
+                      wrap_mode=Gtk.WrapMode.WORD_CHAR)
+result.set_left_margin(10)
+result.set_right_margin(10)
+result.set_top_margin(8)
+scroll = Gtk.ScrolledWindow()
+scroll.set_shadow_type(Gtk.ShadowType.IN)
+scroll.set_size_request(-1, 150)
+scroll.add(result)
+box.pack_start(scroll, True, True, 0)
+dialog.show_all()
+status.set_text(tr("Results", "Wyniki"))
+output = result.get_buffer()
+output.set_text(tr("Select a check and click Continue.", "Wybierz kontrolę i kliknij Dalej."))
+
+def report(proc, task, action):
+    try:
+        _, text, _ = proc.communicate_utf8_finish(task)
+        ok = proc.get_successful()
+    except GLib.Error as exc:
+        text, ok = str(exc), False
+    status.set_text(action + " · " + ("OK" if ok else tr("Check failed", "Kontrola nie powiodła się")))
+    if pl:
+        for source, target in (
+            ("Error: Expected local jellyfin.service (state: ", "Błąd usługi jellyfin.service (stan: "),
+            ("not-found).", "nie znaleziono)."),
+            ("A host running systemd is required.", "Wymagany jest uruchomiony systemd."),
+            ("SHA-256 mismatch. Installation cancelled.", "Niezgodna suma SHA-256. Instalacja anulowana."),
+            ("Cockpit bridge detected", "Wykryto Cockpit Bridge"),
+            ("Database: ", "Baza: "), ("Installed: ", "Zainstalowano: ")):
+            text = text.replace(source, target)
+    output.set_text(text.strip())
+    scroll.get_vadjustment().set_value(0)
+    go.set_sensitive(True)
+    for button in buttons:
+        button.set_sensitive(True)
+
+while dialog.run() == Gtk.ResponseType.OK:
+    index = next(i for i, button in enumerate(buttons) if button.get_active())
+    if index >= 2:
+        if os.environ.get("JF_NEEDS_TERMINAL") == "1" and not any(
+                shutil.which(name) for name in ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm")):
+            status.set_text(tr("Terminal unavailable", "Brak terminala"))
+            output.set_text(tr("Run the installer in a terminal with --menu.",
+                               "Uruchom instalator w terminalu z opcją --menu."))
+            continue
+        print(index + 1)
+        break
+    status.set_text(labels[index] + "…")
+    output.set_text("")
+    try:
+        proc = Gio.Subprocess.new(['/bin/bash', '--', script, ('--check', '--verify')[index]],
+                                  Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
+    except GLib.Error as exc:
+        output.set_text(str(exc))
+        continue
+    go.set_sensitive(False)
+    for button in buttons:
+        button.set_sensitive(False)
+    proc.communicate_utf8_async(None, None, report, labels[index])
+dialog.destroy()
+PY
+}
+# A desktop launcher may have no terminal. Copy the script before starting
+# a separate terminal, since AppImage can unmount as soon as the GUI exits.
+open_terminal() {
+    local dir term
+    local -a launch=()
+    for term in x-terminal-emulator gnome-terminal konsole xfce4-terminal xterm; do
+        command -v "$term" >/dev/null || continue
+        case "$term" in
+            gnome-terminal) launch=("$term" --) ;;
+            xfce4-terminal) launch=("$term" -x) ;;
+            *) launch=("$term" -e) ;;
+        esac
+        break
+    done
+    if (( ! ${#launch[@]} )); then
+        local msg="Open the installer in a terminal with --menu."
+        if command -v zenity >/dev/null; then zenity --error --text="$msg"; fi
+        die "$msg"
+    fi
+    dir=$(mktemp -d /tmp/cockpit-jf-ui.XXXXXXXX)
+    install -m 600 -- "$0" "$dir/installer.sh"
+    # Expand the positional parameters in the terminal's shell.
+    # shellcheck disable=SC2016
+    "${launch[@]}" /bin/bash -c '
+        trap '\''rm -f -- "$1/installer.sh"; rmdir -- "$1"'\'' EXIT
+        if [[ $2 == --menu || $EUID == 0 ]]; then
+            /bin/bash "$1/installer.sh" "$2"
+        else
+            sudo /bin/bash "$1/installer.sh" "$2"
+        fi
+        code=$?
+        if [[ $2 != --menu || $code != 0 ]]; then
+            read -r -p "Press Enter to close / Enter, aby zamknąć… " _
+        fi
+        exit "$code"
+    ' installer "$dir" "$1"
+}
+menu() {
+    local title="Cockpit · Jellyfin DB Editor $version" choice i
+    local summary
+    summary="${PRETTY_NAME:-$ID} · $(uname -m) · $manager"
+    local prompt="Package changes require confirmation in the terminal." cancel=Cancel proceed=Continue
+    local labels=("Check system" "Verify package" "Install" "Update" "Uninstall")
+    local actions=(--check --verify --install --update --uninstall)
+    if [[ $locale_name == pl* ]]; then
+        prompt="Zmiany w systemie wymagają potwierdzenia w terminalu."
+        cancel=Anuluj
+        proceed=Dalej
+        labels=("Sprawdź system" "Zweryfikuj paczkę" "Zainstaluj" "Aktualizuj" "Odinstaluj")
+    fi
+    local needs_terminal=0
+    if [[ ! -t 0 || ! -t 1 ]]; then needs_terminal=1; fi
+    if [[ $action != --menu && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] &&
+       choice=$(JF_NEEDS_TERMINAL=$needs_terminal desktop_menu 2>/dev/null); then
+        [[ -n $choice ]] || return 0
+        [[ $choice =~ ^[3-5]$ ]] || die "Invalid choice"
+        if (( needs_terminal )); then
+            open_terminal "${actions[choice-1]}"
+            return
+        fi
+    elif [[ $action == --gui ]]; then
+        die "GTK 3 and Python GObject with a graphical session are required. Try --menu."
+    elif [[ $action == --auto && ! -t 0 && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+        open_terminal --menu
+        return
+    else
+        local items=()
+        for i in "${!labels[@]}"; do items+=("$((i+1))" "${labels[i]}"); done
+        while :; do
+            if [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]] && command -v whiptail >/dev/null; then
+                choice=$(whiptail --title "$title" --ok-button "$proceed" --cancel-button "$cancel" \
+                    --menu "$summary" 16 66 5 "${items[@]}" 3>&1 1>&2 2>&3) || return 0
+            else
+                echo "$summary"
+                for i in "${!labels[@]}"; do printf '%s) %s\n' "$((i+1))" "${labels[i]}"; done
+                read -r -p "1–5 (Enter = $cancel) > " choice || return 0
+            fi
+            [[ $choice == 1 || $choice == 2 ]] || break
+            /bin/bash -- "$0" "${actions[choice-1]}" || :
+            [[ -t 0 ]] || return 0
+            read -r -p "Enter → Menu " _ || return 0
+        done
+    fi
+    [[ -n $choice ]] || return 0
+    [[ $choice =~ ^[1-5]$ ]] || die "Invalid choice"
+    action=${actions[choice-1]}
+    [[ -t 0 ]] || die "Use an explicit action outside a terminal."
+    local code=0
+    if (( EUID != 0 )); then
+        sudo /bin/bash -- "$0" "$action" || code=$?
+    else
+        /bin/bash -- "$0" "$action" || code=$?
+    fi
+    read -r -p "Press Enter to close / Enter, aby zamknąć… " _ || :
+    return "$code"
+}
+main() {
+    [[ $# -le 1 ]] || { usage; exit 2; }
+    action=${1:---auto}
+    case "$action" in
+        --help|-h) usage; return ;;
+        --auto|--gui|--menu|--check|--install|--update|--uninstall|--verify) ;;
+        *) usage; exit 2 ;;
+    esac
+    [[ -r /etc/os-release ]] || die "Missing /etc/os-release"
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    select_manager "${ID:-unknown}"
+    echo "Jellyfin DB Editor for Cockpit $version"
+    echo "${PRETTY_NAME:-$ID} / $(uname -m) / $manager / $file"
+    case "$action" in
+        --auto|--gui|--menu) menu ;;
+        *) run_action ;;
+    esac
+}
+run_action() {
+    if [[ $action != --verify && $action != --check ]]; then
+        (( EUID == 0 )) || die "Run with sudo bash $0 $action"
+        lock=/var/backups/cockpit-jellyfin-db-editor/.lock
+        if [[ -f $lock ]]; then
+            exec 9<"$lock"
+            flock -n -x 9 || die "A server operation is in progress. Try again later."
+        fi
+    fi
+    if [[ $action == --uninstall ]]; then
+        change_package remove
+        echo "Package removal finished. Backups and user settings are retained."
+        return
+    fi
+    if [[ $action != --verify ]]; then
+        check_host
+        local manifest=/usr/share/cockpit/jellyfin-db-editor/manifest.json
+        if [[ -f $manifest ]]; then
+            /usr/bin/python3 -I -B - "$manifest" "$version" "$action" <<'PY'
+import sys,json,re
+def key(value):
+    m=re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?',value)
+    if not m:
+        sys.exit("Unrecognized plugin version")
+    return (*map(int,m.groups()[:3]),m[4] is None,int(m[4] or 0))
+with open(sys.argv[1]) as f:
+    installed=json.load(f)['version']
+print("Installed:",installed)
+if sys.argv[3]!='--check' and key(installed)>key(sys.argv[2]):
+    sys.exit("Refusing to downgrade the installed plugin.")
+PY
+        elif [[ $action == --update ]]; then
+            die "Plugin is not installed. Use --install."
+        fi
+        if [[ $action == --check ]]; then return; fi
+    fi
+    tmp=$(mktemp -d /tmp/cockpit-jf.XXXXXXXX)
+    trap 'rm -rf -- "$tmp"' EXIT
+    package=$tmp/$file
+    fetch
+    if [[ $action == --verify ]]; then return; fi
+    chmod 755 "$tmp"
+    change_package install
+    /usr/bin/python3 -I -B -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["version"] != sys.argv[2])' "$manifest" "$version" || die "Check installed version."
+    echo "Installed $version. Finish any pending edits before reloading Cockpit."
+}
+main "$@"
