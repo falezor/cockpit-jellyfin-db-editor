@@ -19,6 +19,7 @@ from contextlib import closing, contextmanager
 TYPES = ("Movie", "Series", "Season", "Episode", "Video", "MusicVideo",
          "Audio", "MusicAlbum", "AudioBook", "Book", "Photo", "Trailer")
 LIMIT = 50
+REPAIR = runpy.run_path(str(Path(__file__).with_name("jf_repair.py")))
 
 
 class SourceChanged(Exception):
@@ -781,21 +782,29 @@ class Editor:
         report, self.orphans = self.orphans, None
         if action == "disks":
             return {"disks": self.catalog.disks()}
-        if action in ("orphans", "clean") and (self.changes or self.cleanup):
+        if action == "repairScan":
+            return {"repairReport": REPAIR["inspect_repair"](self.work),
+                    "pending": bool(self.changes or self.cleanup)}
+        if action in ("orphans", "clean", "repairApply") and (self.changes or self.cleanup):
             raise ValueError("separateCleanup")
         if self.cleanup and action in ("preview", "delete", "edit"):
             raise ValueError("separateCleanup")
         if action == "orphans":
             self.orphans = orphan_report(self.work)
             return {"orphans": self.orphans}
-        if action == "clean":
-            if not report or report["digest"] != req.get("digest"):
+        if action in ("clean", "repairApply"):
+            if action == "clean" and (not report or report["digest"] != req.get("digest")):
                 raise ValueError("orphanConflict")
             self.work.execute("PRAGMA query_only=OFF")
             try:
                 self.work.execute("SAVEPOINT step")
                 try:
-                    clean_orphans(self.work, report)
+                    if action == "repairApply":
+                        plan = req.get("plan")
+                        remaining = REPAIR["apply_repair"](self.work, plan)
+                        report = dict(repair=plan, total=plan["total"], remaining=remaining)
+                    else:
+                        clean_orphans(self.work, report)
                     self.refresh()
                 except Exception:
                     self.work.execute("ROLLBACK TO step")
@@ -819,7 +828,9 @@ class Editor:
                         "fields": {k: "" if v is None else str(v) for k, (_, v) in item["fields"].items()}}
                        for uid, item in self.changes.items()]
             plan = {"source": self.source_id, "changes": changes}
-            if self.cleanup:
+            if self.cleanup and "repair" in self.cleanup:
+                plan["repair"] = self.cleanup["repair"]
+            elif self.cleanup:
                 plan["cleanup"] = self.cleanup
             targets = [i for i, change in self.changes.items() if change["removed"]]
             if targets:
@@ -830,6 +841,8 @@ class Editor:
         if action == "preview":
             return self.preview(req.get("ids"))
         if action == "compare":
+            if self.cleanup and "repair" in self.cleanup:
+                return {"repairReview": self.cleanup}
             if self.cleanup:
                 return {"orphans": self.cleanup, "review": True}
             start = max(0, int(req.get("start", 0)))
@@ -855,6 +868,8 @@ class Editor:
         result = self.catalog.page(req)
         result.update(dirty=self.cleanup["total"] if self.cleanup else len(self.changes),
                       cleanup=bool(self.cleanup), undo=len(self.history), group=req.get("group", ""))
+        if self.cleanup and "repair" in self.cleanup:
+            result["repairPending"] = self.cleanup
         return result
 
 
@@ -903,7 +918,7 @@ def session(path, settings=None):
                     send({"rejected": "unsafeDisk", "state": exc.args[1], "reason": exc.args[2]})
                 else:
                     send({"rejected": str(exc) if str(exc) in ("invalidField", "protected", "tooMany",
-                          "orphanConflict", "separateCleanup", "storageChanged") else "failedEdit"})
+                          "orphanConflict", "repairConflict", "separateCleanup", "storageChanged") else "failedEdit"})
             except sqlite3.Error as exc:
                 send({"rejected": "failedEdit", "reason": str(exc)})
         send({"error": "expired"})

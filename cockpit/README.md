@@ -1,4 +1,4 @@
-# Jellyfin DB Editor dla Cockpita 1.0.1
+# Jellyfin DB Editor dla Cockpita 1.0.2
 
 [English instructions](README.en.md)
 
@@ -24,15 +24,15 @@ Jeśli brakuje zależności, użyj zwykłego instalatora i sprawdź komunikaty.
 ## Instalator uniwersalny
 
 Zakończ edycję i poczekaj na zakończenie operacji serwera. Pobierz z
-[wydania 1.0.1](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.1)
-plik `Cockpit-Jellyfin-CLI-Installer-1.0.1.sh`. Wykonaj w katalogu pobierania
+[wydania 1.0.2](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.2)
+plik `Cockpit-Jellyfin-CLI-Installer-1.0.2.sh`. Wykonaj w katalogu pobierania
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh
+bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh
 ```
 
 Na pulpicie Linux x86-64 można też nadać plikowi
-`Cockpit-Jellyfin-GUI-Installer-1.0.1-x86_64.AppImage` prawo wykonywania
+`Cockpit-Jellyfin-GUI-Installer-1.0.2-x86_64.AppImage` prawo wykonywania
 i uruchomić go dwuklikiem. W razie problemu z FUSE uruchom go z opcją
 `--appimage-extract-and-run`. Oba pliki zawierają te same paczki.
 
@@ -50,6 +50,12 @@ SHA-256 bez połączenia z GitHubem. Menedżer pakietów może pobrać zależno�
 Zawsze pobieraj instalator z docelowego wydania. Możesz pominąć menu.
 Opcje `--check` i `--verify` sprawdzają system i paczkę. Do `--install`,
 `--update` oraz `--uninstall` użyj sudo. Aktualizacja wymaga zainstalowanej wtyczki.
+
+Aby wgrać inną kompilację tej samej wersji, wybierz **Zainstaluj ponownie tę samą wersję**
+w GUI lub menu terminala. W CLI użyj `sudo bash ./Cockpit-Jellyfin-CLI-Installer-1.0.2.sh --force`
+(podstaw nazwę swojego pliku). Działa również `--update --force`. Instalator wymaga
+zgodnej wersji, weryfikuje sumę SHA-256 i zachowuje blokadę obniżenia wersji.
+
 Pobierz też `SHA256SUMS` do tego samego katalogu. Polecenie
 `sha256sum --check --ignore-missing SHA256SUMS` powinno potwierdzić
 zgodność wybranego instalatora. Pakiet RPM nie jest podpisany. openSUSE
@@ -66,7 +72,7 @@ Pakiet jest przeznaczony dla lokalnej usługi Jellyfina zarządzanej przez syste
 Przy samodzielnym budowaniu na Debianie lub Ubuntu możesz użyć lokalnej paczki
 
 ```sh
-sudo apt install ./cockpit-jellyfin-db-editor_1.0.1_all.deb
+sudo apt install ./cockpit-jellyfin-db-editor_1.0.2_all.deb
 ```
 
 Po aktualizacji odśwież stronę Cockpita. Przed przeładowaniem zakończ pracę
@@ -86,6 +92,13 @@ po podmianie spróbuje przywrócić oryginalne pliki. To zabezpieczenie
 działa również po odznaczeniu domyślnej opcji backupu przy wysyłaniu.
 Przywracanie nie tworzy trwałej kopii obecnej bazy.
 
+Wtyczka automatycznie tworzy prywatny katalog roboczy na tym samym punkcie
+montowania co baza. Jeśli cały dostępny katalog należy do usługi Jellyfin,
+wtyczka tworzy obok bazy katalog dostępny tylko dla roota i przygotowuje
+tymczasową kopię SQLite w chronionym katalogu backupów. Potrzebuje wtedy
+wolnego miejsca w obu lokalizacjach, również przy wyłączonym backupie.
+Uprawnienia katalogu danych Jellyfina pozostają bez zmian.
+
 Po zerwaniu połączenia odśwież status i sprawdź historię operacji przed
 ponowieniem. Zadanie uruchomione przez systemd może wciąż trwać.
 Jeżeli odzyskiwanie się nie powiodło, wstrzymaj kolejne zapisy. Sprawdź
@@ -99,7 +112,7 @@ Historia jest odczytywana na żądanie po 50 wpisów. Baza historii ma limit
 Cockpita i służy wyłącznie do identyfikacji operacji.
 
 Wybierz Odinstaluj w instalatorze lub wykonaj
-`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh --uninstall`.
+`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh --uninstall`.
 Usunięcie pakietu pozostawia dane Jellyfina, backupy, historię i ustawienia.
 
 W trybie administratora odświeżanie statusu sprawdza też, czy inna sesja
@@ -114,6 +127,18 @@ blokadą, a przy przywracaniu również tożsamość docelowego pliku bazy.
 Po ostrzeżeniu otwórz listę ponownie i sprawdź wybór.
 Każda kopia przechowuje wynik ostatniego filtra i do 80 miniaturek.
 Ponowne skanowanie odświeża te dane.
+
+### Naprawa bazy
+
+Otwórz kopię roboczą i wybierz **Naprawa bazy**. Przycisk **?** obok wyświetla opis.
+Skan pokazuje naruszenia kluczy obcych, stan systemowego rekordu `PLACEHOLDER` i liczbę osieroconych wpisów `UserData`.
+Domyślnie zaznaczone są dostępne opcje przywrócenia brakującego rekordu oraz usunięcia osieroconej historii.
+**Usunięcie kasuje postęp i status obejrzenia tych wpisów.** Przy wysyłaniu takiej naprawy backup jest obowiązkowy.
+
+Zamiast usuwania możesz eksperymentalnie odzyskać historię jednoznacznie dopasowanych odcinków.
+Dopasowanie wymaga zgodności IMDb, TVDB, sezonu i odcinka. Konflikty i duplikaty są pomijane.
+Naprawa nie przywraca filmów ani odcinków. Sprawdź podsumowanie i zatwierdź zmiany na kopii.
+Wyślij je osobno przez **Upload**. Pozostałe naruszenia wymagają osobnej analizy.
 
 ## Wymiana kopii z edytorem desktopowym
 

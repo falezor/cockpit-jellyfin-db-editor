@@ -3,9 +3,15 @@
 Manage a local Jellyfin library from Cockpit. Edit a private working copy,
 review changes and apply them with Cockpit administrative access.
 
-[Download 1.0.1](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.1) · [English guide](cockpit/README.en.md) · [Polska instrukcja](cockpit/README.md) · [Changelog](CHANGELOG.md)
+[Download 1.0.2](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.2) · [English guide](cockpit/README.en.md) · [Polska instrukcja](cockpit/README.md) · [Changelog](CHANGELOG.md)
+
+## Database Repair
+
+Scan a working copy, restore the Jellyfin placeholder and review orphaned viewing history. Deleting history forces a backup on upload. Use **Undo** to discard a pending repair.
 
 ## Plugin updates
+
+To reinstall the same version, use the CLI flag `--force` or select **Reinstall the same version** in the installer.
 
 Upgrade from 1.0.0 using either installer once. From 1.0.1, **Updates** checks
 public stable releases on GitHub every 24 hours while the page is open or
@@ -23,8 +29,8 @@ If dependencies are missing, use the normal installer and check its output.
 
 | Environment | File |
 | --- | --- |
-| Linux desktop, x86-64 | `Cockpit-Jellyfin-GUI-Installer-1.0.1-x86_64.AppImage` |
-| Server, SSH or terminal | `Cockpit-Jellyfin-CLI-Installer-1.0.1.sh` |
+| Linux desktop, x86-64 | `Cockpit-Jellyfin-GUI-Installer-1.0.2-x86_64.AppImage` |
+| Server, SSH or terminal | `Cockpit-Jellyfin-CLI-Installer-1.0.2.sh` |
 
 Both installers include DEB, RPM and Arch packages. Download the file and
 `SHA256SUMS` from the same release. Verify that your installer is listed as OK.
@@ -36,7 +42,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 For SSH, start the interactive menu as a regular user.
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh
+bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh
 ```
 
 The CLI always starts in a terminal by default, including on WSLg.

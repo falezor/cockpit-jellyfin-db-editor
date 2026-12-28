@@ -1,5 +1,5 @@
 {
-  "version": "1.0.1",
+  "version": "1.0.2",
   "content-security-policy": "img-src 'self' data:",
   "menu": {
     "index": {

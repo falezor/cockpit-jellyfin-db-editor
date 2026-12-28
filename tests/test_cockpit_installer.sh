@@ -2,6 +2,42 @@
 # Test generated release files without root, a network connection or a live server.
 set -euo pipefail
 helper=$(realpath "$(dirname "$0")/../cockpit/updates.py")
+(
+    # Test the shared CLI / GUI template without building or installing packages.
+    source <(sed '$d' "$(dirname "$0")/../packaging/install.sh.in")
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+    version=1.0.2
+    run_action() { echo "selected $action"; }
+    for args in "--force" "--update --force" "--force --install"; do
+        read -ra flags <<< "$args"
+        [[ $(main "${flags[@]}") == *"selected --force" ]]
+    done
+    if (main --uninstall --force) >/dev/null 2>&1; then exit 1; fi
+    export DISPLAY=:12345
+    desktop_menu() { echo 6; }
+    open_terminal() { echo "selected $1"; }
+    [[ $(main --gui </dev/null) == *"selected --force" ]]
+    manifest=$tmp/manifest.json
+    if (check_version "$manifest" "$version" --force) 2>/dev/null; then exit 1; fi
+    echo '{"version":"1.0.2"}' > "$manifest"
+    check_version "$manifest" "$version" --force
+    check_version "$manifest" 1.0.3 --update
+    for target in 1.0.1 1.0.3; do
+        if check_version "$manifest" "$target" --force 2>/dev/null; then exit 1; fi
+    done
+    package=/tmp/mock-package
+    apt-get() { echo "apt-get $*"; }
+    dnf() { echo "dnf $*"; }
+    zypper() { echo "zypper $*"; }
+    pacman() { echo "pacman $*"; }
+    [[ $(manager=apt-get change_package reinstall) == "apt-get install --reinstall $package" ]]
+    [[ $(manager=dnf change_package reinstall) == "dnf reinstall $package" ]]
+    [[ $(manager=zypper change_package reinstall) == "zypper install --force $package" ]]
+    [[ $(manager=pacman change_package reinstall) == "pacman -U $package" ]]
+    echo 'Reinstall tests passed.'
+)
+if [[ ${1:-} == --template-only ]]; then exit 0; fi
 cd "$(realpath "$1")"
 sha256sum --check SHA256SUMS
 for script in Cockpit-Jellyfin-CLI-Installer-*.sh; do

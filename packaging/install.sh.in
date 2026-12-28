@@ -8,7 +8,8 @@ name=cockpit-jellyfin-db-editor
 version='@VERSION@'
 die() { echo "Error: $*" >&2; exit 1; }
 usage() {
-    echo "Usage: bash $0 [--gui | --menu | --check | --install | --update | --uninstall | --verify]"
+    echo "Usage: bash $0 [--gui | --menu | --check | --install | --update | --force | --uninstall | --verify]"
+    echo "--force reinstalls the same installed version only. Also accepts --update --force or --install --force."
     echo "Use the installer from the desired release. --verify checks its package without installing."
 }
 select_manager() {
@@ -39,12 +40,15 @@ fetch() {
 change_package() {
     case "$manager:$1" in
         apt-get:install) apt-get install "$package" ;;
+        apt-get:reinstall) apt-get install --reinstall "$package" ;;
         apt-get:remove) apt-get remove "$name" ;;
         dnf:install) dnf install "$package" ;;
+        dnf:reinstall) dnf reinstall "$package" ;;
         dnf:remove) dnf remove --noautoremove "$name" ;;
         zypper:install) zypper install "$package" ;;
+        zypper:reinstall) zypper install --force "$package" ;;
         zypper:remove) zypper remove "$name" ;;
-        pacman:install) pacman -U "$package" ;;
+        pacman:install|pacman:reinstall) pacman -U "$package" ;;
         pacman:remove) pacman -R "$name" ;;
         *) die "Unsupported operation" ;;
     esac
@@ -229,20 +233,20 @@ menu() {
     local summary
     summary="${PRETTY_NAME:-$ID} · $(uname -m) · $manager"
     local prompt="Package changes require confirmation in the terminal." cancel=Cancel proceed=Continue
-    local labels=("Check system" "Verify package" "Install" "Update" "Uninstall")
-    local actions=(--check --verify --install --update --uninstall)
+    local labels=("Check system" "Verify package" "Install" "Update" "Uninstall" "Reinstall the same version ($version)")
+    local actions=(--check --verify --install --update --uninstall --force)
     if [[ $locale_name == pl* ]]; then
         prompt="Zmiany w systemie wymagają potwierdzenia w terminalu."
         cancel=Anuluj
         proceed=Dalej
-        labels=("Sprawdź system" "Zweryfikuj paczkę" "Zainstaluj" "Aktualizuj" "Odinstaluj")
+        labels=("Sprawdź system" "Zweryfikuj paczkę" "Zainstaluj" "Aktualizuj" "Odinstaluj" "Zainstaluj ponownie tę samą wersję ($version)")
     fi
     local needs_terminal=0
     if [[ ! -t 0 || ! -t 1 ]]; then needs_terminal=1; fi
     if [[ $action != --menu && -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] &&
        choice=$(JF_NEEDS_TERMINAL=$needs_terminal desktop_menu 2>/dev/null); then
         [[ -n $choice ]] || return 0
-        [[ $choice =~ ^[3-5]$ ]] || die "Invalid choice"
+        [[ $choice =~ ^[3-6]$ ]] || die "Invalid choice"
         if (( needs_terminal )); then
             open_terminal "${actions[choice-1]}"
             return
@@ -258,11 +262,11 @@ menu() {
         while :; do
             if [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]] && command -v whiptail >/dev/null; then
                 choice=$(whiptail --title "$title" --ok-button "$proceed" --cancel-button "$cancel" \
-                    --menu "$summary" 16 66 5 "${items[@]}" 3>&1 1>&2 2>&3) || return 0
+                    --menu "$summary" 17 66 6 "${items[@]}" 3>&1 1>&2 2>&3) || return 0
             else
                 echo "$summary"
                 for i in "${!labels[@]}"; do printf '%s) %s\n' "$((i+1))" "${labels[i]}"; done
-                read -r -p "1–5 (Enter = $cancel) > " choice || return 0
+                read -r -p "1–6 (Enter = $cancel) > " choice || return 0
             fi
             [[ $choice == 1 || $choice == 2 ]] || break
             /bin/bash -- "$0" "${actions[choice-1]}" || :
@@ -271,7 +275,7 @@ menu() {
         done
     fi
     [[ -n $choice ]] || return 0
-    [[ $choice =~ ^[1-5]$ ]] || die "Invalid choice"
+    [[ $choice =~ ^[1-6]$ ]] || die "Invalid choice"
     action=${actions[choice-1]}
     [[ -t 0 ]] || die "Use an explicit action outside a terminal."
     local code=0
@@ -284,11 +288,17 @@ menu() {
     return "$code"
 }
 main() {
+    if (( $# == 2 )); then
+        case "$1:$2" in
+            --install:--force|--update:--force|--force:--install|--force:--update) set -- --force ;;
+            *) usage; exit 2 ;;
+        esac
+    fi
     [[ $# -le 1 ]] || { usage; exit 2; }
     action=${1:---menu}
     case "$action" in
         --help|-h) usage; return ;;
-        --auto|--gui|--menu|--check|--install|--update|--uninstall|--verify) ;;
+        --auto|--gui|--menu|--check|--install|--update|--force|--uninstall|--verify) ;;
         *) usage; exit 2 ;;
     esac
     [[ -r /etc/os-release ]] || die "Missing /etc/os-release"
@@ -303,6 +313,7 @@ main() {
     esac
 }
 run_action() {
+    local operation=install
     if [[ $action != --verify && $action != --check ]]; then
         (( EUID == 0 )) || die "Run with sudo bash $0 $action"
         lock=/var/backups/cockpit-jellyfin-db-editor/.lock
@@ -319,8 +330,28 @@ run_action() {
     if [[ $action != --verify ]]; then
         check_host
         local manifest=/usr/share/cockpit/jellyfin-db-editor/manifest.json
-        if [[ -f $manifest ]]; then
-            /usr/bin/python3 -I -B - "$manifest" "$version" "$action" <<'PY'
+        check_version "$manifest" "$version" "$action"
+        if [[ $action == --check ]]; then return; fi
+        if [[ $action == --force ]]; then operation=reinstall; fi
+    fi
+    tmp=$(mktemp -d /tmp/cockpit-jf.XXXXXXXX)
+    trap 'rm -rf -- "$tmp"' EXIT
+    package=$tmp/$file
+    fetch
+    if [[ $action == --verify ]]; then return; fi
+    chmod 755 "$tmp"
+    change_package "$operation"
+    /usr/bin/python3 -I -B -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["version"] != sys.argv[2])' "$manifest" "$version" || die "Check installed version."
+    echo "Installed $version. Finish any pending edits before reloading Cockpit."
+}
+check_version() {
+    if [[ ! -f $1 ]]; then
+        if [[ $3 == --update || $3 == --force ]]; then
+            die "Plugin is not installed. Use --install."
+        fi
+        return 0
+    fi
+    /usr/bin/python3 -I -B - "$1" "$2" "$3" <<'PY'
 import sys,json,re
 def key(value):
     m=re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?',value)
@@ -332,20 +363,8 @@ with open(sys.argv[1]) as f:
 print("Installed:",installed)
 if sys.argv[3]!='--check' and key(installed)>key(sys.argv[2]):
     sys.exit("Refusing to downgrade the installed plugin.")
+if sys.argv[3]=='--force' and installed != sys.argv[2]:
+    sys.exit("Reinstall requires the same version. Use --update to upgrade.")
 PY
-        elif [[ $action == --update ]]; then
-            die "Plugin is not installed. Use --install."
-        fi
-        if [[ $action == --check ]]; then return; fi
-    fi
-    tmp=$(mktemp -d /tmp/cockpit-jf.XXXXXXXX)
-    trap 'rm -rf -- "$tmp"' EXIT
-    package=$tmp/$file
-    fetch
-    if [[ $action == --verify ]]; then return; fi
-    chmod 755 "$tmp"
-    change_package install
-    /usr/bin/python3 -I -B -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["version"] != sys.argv[2])' "$manifest" "$version" || die "Check installed version."
-    echo "Installed $version. Finish any pending edits before reloading Cockpit."
 }
 main "$@"

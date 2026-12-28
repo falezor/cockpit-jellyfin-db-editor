@@ -103,6 +103,90 @@ class AdminTest(unittest.TestCase):
                     admin["perform"](action)
             run.assert_not_called()
 
+    def test_stage_skips_shared_parent_and_checks_ancestors(self):
+        unsafe = self.folder / "shared"
+        unsafe.mkdir()
+        unsafe.chmod(0o770)
+        nested = unsafe / "data"
+        nested.mkdir()
+        stage = admin["restore_stage"](nested / "jellyfin.db", nested)
+        self.assertEqual(stage.parent, self.folder)
+        self.assertEqual(stage.stat().st_mode & 0o777, 0o700)
+
+    def test_untrusted_sqlite_workspace_aborts_before_stop(self):
+        self.prepare_restore()
+        self.folder.chmod(0o770)
+        with patch.dict(admin["restore_stage"].__globals__,
+                        mount_id=lambda p: 1 if p == self.folder else 2):
+            with self.assertRaisesRegex(PermissionError, "protected staging"):
+                self.simulate()
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.source.read_bytes(), self.original)
+
+    def separate_storage(self):
+        # Use a second mount when available. Model a Jellyfin-owned mount
+        # root by excluding its ancestors from the trusted workspace list.
+        shm = Path("/dev/shm")
+        base = shm if (os.access(shm, os.W_OK) and
+                       shutil.disk_usage(shm).free > 65 * 1024**2) else self.folder
+        tmp = tempfile.TemporaryDirectory(dir=base)
+        self.addCleanup(tmp.cleanup)
+        data = Path(tmp.name)
+        data.chmod(0o770)
+        self.source = Path(shutil.move(self.source, data / "jellyfin.db"))
+        overrides = dict(trusted_stage_parent=lambda p: p == self.folder)
+        if admin["mount_id"](data) == admin["mount_id"](self.folder):
+            overrides["mount_id"] = lambda p: 1 if p == data else 2
+        patcher = patch.dict(admin["restore_stage"].__globals__, **overrides)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_automatic_private_restore(self):
+        self.prepare_restore()
+        self.separate_storage()
+        result = self.simulate()
+        self.assertEqual(result["restored"], self.name)
+        self.assertEqual(self.events, ["stop", "start"])
+        self.assertEqual(self.source.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(self.source.parent.stat().st_mode & 0o777, 0o770)
+        self.assertFalse(list(self.source.parent.glob(".jf-restore-*")))
+        self.assertFalse(list(self.folder.glob(".jf-sqlite-*")))
+
+    def test_private_stage_space_checked_before_stop(self):
+        self.prepare_restore()
+        self.separate_storage()
+        usage = shutil.disk_usage
+        with patch("shutil.disk_usage", side_effect=lambda p:
+                   Mock(free=0) if p == self.folder else usage(p)):
+            with self.assertRaisesRegex(OSError, "temporary SQLite"):
+                self.simulate()
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_automatic_private_upload_and_rollback(self):
+        self.prepare_upload()
+        self.separate_storage()
+        original = self.source.read_bytes()
+        result = self.simulate(plan=dict(self.plan(), keepBackup=False), fail_start=True)
+        self.assertTrue(result["rolledBack"])
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertFalse(list(self.source.parent.glob(".jf-restore-*")))
+        self.assertEqual(self.simulate(plan=self.plan())["uploaded"], 1)
+        self.assertTrue(self.safe.exists())
+
+    def test_private_stage_tracks_directory_identity(self):
+        self.prepare_restore()
+        stage = admin["PrivateStage"](self.source, self.folder, 1)
+        with stage.stack:
+            path = self.folder / stage.name
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+            path.rename(self.folder / "moved")
+            path.mkdir()
+            with self.assertRaises(admin["Conflict"]):
+                stage.publish_copy(self.chosen)
+        self.assertTrue(path.is_dir())
+        self.assertFalse(list(path.iterdir()))
+
     def prepare_restore(self):
         self.live.close()
         self.name = "jellyfin-20261222T123456123456Z.db"
@@ -163,6 +247,36 @@ class AdminTest(unittest.TestCase):
         self.prepare_restore()
         self.write("UPDATE BaseItems SET Id='a'")
         self.write("ALTER TABLE BaseItems ADD COLUMN ParentId TEXT")
+
+    def test_repair_undo_and_upload(self):
+        self.prepare_upload()
+        for key in admin["LIB"]["REPAIR"]["SYSTEM_ROW"]:
+            if key.startswith("Is"):
+                self.write(f"ALTER TABLE BaseItems ADD COLUMN {key} INTEGER")
+        self.write("CREATE UNIQUE INDEX ids ON BaseItems(Id)")
+        self.write("CREATE TABLE UserData(ItemId REFERENCES BaseItems(Id),UserId,CustomDataKey,RetentionDate)")
+        self.write("INSERT INTO UserData VALUES ('a','u','k',NULL),('gone','u','m',NULL)")
+        lib = admin["LIB"]
+        with lib["working_copy"](self.source, lambda: "inactive") as work:
+            handle = lib["Editor"](work, self.folder, lib["identity"](self.source)).handle
+            report = handle(dict(action="repairScan"))["repairReport"]
+            plan = dict(mode="purge", placeholder=True, total=2, digest=report["digest"])
+            request = dict(action="repairApply", plan=plan)
+            self.assertEqual(handle(request)["dirty"], 2)
+            self.assertEqual(handle(dict(action="compare"))["repairReview"]["remaining"], 0)
+            self.assertEqual(handle(dict(action="undo"))["dirty"], 0)
+            handle(request)
+            raw = handle(dict(action="prepareUpload"))["uploadPlan"]
+            raw["keepBackup"] = False
+            upload = admin["parse_plan"](json.dumps(raw))
+        self.assertTrue(upload["keepBackup"])
+        self.assertEqual(self.simulate(plan=upload)["uploaded"], 2)
+        self.assertIn("backup", self.events)
+        with sqlite3.connect(self.source) as db:
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(db.execute("SELECT ItemId FROM UserData").fetchall(), [("a",)])
+            self.assertEqual(lib["REPAIR"]["inspect_repair"](db)["state"], "present")
+        db.close()
 
     def cleanup_plan(self):
         self.prepare_upload()

@@ -1,13 +1,19 @@
-# Jellyfin DB Editor for Cockpit 1.0.1
+# Jellyfin DB Editor for Cockpit 1.0.2
 
 [Polska instrukcja](README.md)
 
-Version 1.0.1 targets a local Jellyfin server managed by
+Version 1.0.2 targets a local Jellyfin server managed by
 `jellyfin.service`. Containerized and remote Jellyfin instances are outside
 the scope of this release. Install Cockpit and Python 3.10 or later on a systemd host.
 Pillow provides thumbnails. The RPM and Arch packages are experimental.
 
+## Database Repair
+
+Scan a working copy, restore the Jellyfin placeholder and review orphaned viewing history. Deleting history forces a backup on upload. Use **Undo** to discard a pending repair.
+
 ## Plugin updates
+
+To reinstall the same version, use the CLI flag `--force` or select **Reinstall the same version** in the installer.
 
 Upgrade from 1.0.0 using either installer once. From 1.0.1, **Updates** checks
 public stable releases on GitHub every 24 hours while the page is open or
@@ -25,16 +31,16 @@ If dependencies are missing, use the normal installer and check its output.
 
 Finish any pending work before updating. Reloading the page discards
 unsent edits. Wait for any server operation to finish. Download the bundled
-installer from the [official release](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.1) and run
+installer from the [official release](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.2) and run
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh
+bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh
 ```
 
 This installer selects APT, DNF, Zypper or Pacman on recognized hosts.
 All packages are embedded and checked against a SHA-256 hash in the script.
 Package dependencies may require network access. On x86-64 Linux, mark
-`Cockpit-Jellyfin-GUI-Installer-1.0.1-x86_64.AppImage` executable
+`Cockpit-Jellyfin-GUI-Installer-1.0.2-x86_64.AppImage` executable
 and double-click it as a regular user.
 Use `--appimage-extract-and-run` if FUSE is unavailable. The AppImage wraps
 the same bundled installer. The CLI script defaults to the terminal even on
@@ -46,6 +52,11 @@ Confirm sudo and package manager prompts in the terminal.
 Use the script for the target version. Direct actions include `--check` for
 host checks and `--verify` for package verification. Use sudo for direct
 `--install`, `--update` and `--uninstall`. Update requires an existing installation.
+
+To replace a build with the same version, choose **Reinstall the same version**
+in the GUI or terminal menu, or run `sudo bash ./Cockpit-Jellyfin-CLI-Installer-1.0.2.sh --force`
+using your installer filename. The CLI also accepts `--update --force`. Reinstallation
+requires an exact version match and keeps SHA-256 and downgrade checks enabled.
 
 The CLI and GUI installers contain the same DEB, RPM and Arch packages.
 Before installing, download `SHA256SUMS` to the same directory and run
@@ -61,7 +72,7 @@ on an Ubuntu server. Other distributions and ARM hardware need validation.
 For manual installation on Debian or Ubuntu from a local build, run
 
 ```sh
-sudo apt install ./cockpit-jellyfin-db-editor_1.0.1_all.deb
+sudo apt install ./cockpit-jellyfin-db-editor_1.0.2_all.deb
 ```
 
 Reload Cockpit, open Jellyfin DB Editor and check Server diagnostics.
@@ -88,6 +99,17 @@ available. Access to the database and its SQLite sidecars may be required.
    backup checkbox is enabled by default. If another session replaces the
    database, review local changes before closing the stale copy.
 
+### Database Repair
+
+Open a working copy and select **Database Repair**. The **?** button explains the tool.
+The scan reports foreign key violations, the system `PLACEHOLDER` and orphaned `UserData` rows.
+Restoring a missing placeholder and deleting orphaned history are selected by default when available.
+**Deletion clears playback progress and watched status for those rows.** Upload requires a backup for deletion.
+
+Alternatively, experimental recovery links unambiguous episode histories using IMDb, TVDB, season and episode.
+It skips duplicates and conflicts. Neither action recreates media items. Review the counts and confirm on the working copy.
+Send the repair separately via **Upload**. Investigate remaining violations separately.
+
 ## Backups and recovery
 
 Only import trusted standalone SQLite backups or desktop editor
@@ -110,6 +132,12 @@ If recovery fails, suspend further writes, preserve the reported
 and `journalctl -u jellyfin`, and recover from a verified backup.
 Automatic rollback cannot guarantee recovery after power loss.
 
+The plugin creates a private staging directory on the database mount.
+If only service-owned directories are available, it creates a root-only
+directory beside the database and prepares a temporary SQLite copy in the
+protected backup directory. Both locations then need free space, even with
+the upload backup disabled. Jellyfin's directory permissions stay unchanged.
+
 ## Storage and removal
 
 Server backups and the 100 MiB history database reside under
@@ -119,5 +147,5 @@ is reported by the client. Each account stores settings and remembered mounts
 under `~/.config/cockpit-jellyfin-db-editor/`.
 
 Select Uninstall in either installer or use
-`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.1.sh --uninstall`.
+`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh --uninstall`.
 Jellyfin data, backups, history and per-account settings remain on disk.

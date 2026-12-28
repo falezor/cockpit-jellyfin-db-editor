@@ -6,6 +6,7 @@
   <title>Jellyfin DB Editor</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="../base1/cockpit.js"></script>
+  <script defer src="repair.js"></script>
   <script defer src="index.js"></script>
 </head>
 <body>
@@ -113,6 +114,8 @@
         <div class="actions" id="checks">
           <button id="disks" data-label="diskCheck"></button>
           <button id="orphans" data-label="orphans"></button>
+          <button type="button" id="repair">Database Repair</button>
+          <button type="button" id="repairHelp" aria-describedby="repairTip">?</button>
         </div>
         <h3 id="selection"></h3>
         <form id="filters">
@@ -135,6 +138,8 @@
       </div>
     </section>
   </main>
+  <span id="repairTip" role="tooltip" hidden></span>
+  <dialog id="repairDialog" aria-label="Database Repair"></dialog>
   <dialog id="options" aria-labelledby="settingsTitle">
     <header>
       <h2 id="settingsTitle" data-label="settings"></h2>

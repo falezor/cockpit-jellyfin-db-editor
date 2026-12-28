@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2 · 2026-12-28
+
+- **Database Repair** checks foreign keys, restores the missing Jellyfin placeholder and previews orphaned viewing history on a private copy. Review or undo the repair before upload. Deleting orphaned history requires a backup.
+- Experimental episode history recovery skips ambiguous matches and existing user history.
+- Upload and restore use private staging on the database filesystem, including separate mounts.
+- To reinstall the same version, use `--force` in the CLI or choose **Reinstall the same version** in the GUI. Version and checksum checks remain enabled.
+
 ## 1.0.1 · 2026-12-23
 
 - Check public stable releases daily per Cockpit account, with manual checks and an opt-out.

@@ -1,5 +1,5 @@
 """Short-lived Cockpit actions. Only fixed service operations and backup paths."""
-from contextlib import closing
+from contextlib import closing, ExitStack, suppress
 from collections import Counter
 from datetime import datetime, timezone
 import fcntl
@@ -314,6 +314,13 @@ def parse_plan(raw):
     if not isinstance(plan.get("keepBackup", True), bool):
         raise ValueError("Invalid backup preference")
     changes = plan.get("changes")
+    if "repair" in plan:
+        if changes != [] or set(plan) - {"source", "changes", "repair", "keepBackup"}:
+            raise ValueError("Invalid repair upload")
+        LIB["REPAIR"]["validate_plan"](plan["repair"])
+        if plan["repair"]["mode"] == "purge":
+            plan["keepBackup"] = True
+        return plan
     if "cleanup" in plan:
         report = plan["cleanup"]
         if (changes != [] or not isinstance(report, dict) or type(report.get("total")) is not int
@@ -358,6 +365,12 @@ def apply_plan(path, plan):
         columns = {r[1] for r in db.execute("PRAGMA table_info(BaseItems)")}
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger'").fetchone():
             raise ValueError("Unsupported database triggers")
+        if "repair" in plan:
+            try:
+                LIB["REPAIR"]["apply_repair"](db, plan["repair"])
+            except ValueError as exc:
+                raise Conflict("Repair preview changed") from exc
+            return None
         removed = set()
         changes = plan["changes"]
         for change in changes:
@@ -524,6 +537,8 @@ def tracked_restore(directory, name, account, running, actor, plan=None, expecte
     result = dict(action="upload" if plan else "restore", actor=actor, started=time.time())
     if plan and plan.get("cleanup"):
         result["cleanup"] = True
+    if plan and plan.get("repair"):
+        result["repair"] = plan["repair"]["mode"]
 
     def report(phase, active=True, **details):
         result.update(phase=phase, running=active, updated=time.time(), **details)
@@ -551,6 +566,112 @@ def tracked_restore(directory, name, account, running, actor, plan=None, expecte
     return outcome
 
 
+def trusted_stage_parent(path):
+    # SQLite reopens files by name. Protect the entire path, not just the
+    # leaf directory. A sticky directory protects a child owned by our UID.
+    uid = os.geteuid()
+    for folder in (path, *path.parents):
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, uid):
+            return False
+        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            return False
+    return True
+
+
+def mount_id(folder):
+    fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as details:
+            for line in details:
+                if line.startswith("mnt_id:"):
+                    return int(line.split()[1])
+        raise OSError("Cannot identify database mount")
+    finally:
+        os.close(fd)
+
+
+def restore_stage(source, directory):
+    # Keep hard links, rename and rollback on the database mount, including
+    # bind mounts. Prefer a path safe for SQLite to reopen directly.
+    mount = mount_id(source.parent)
+    for parent in dict.fromkeys((directory, *source.parents)):
+        if not trusted_stage_parent(parent) or mount_id(parent) != mount:
+            continue
+        try:
+            return Path(tempfile.mkdtemp(prefix=".jf-restore-", dir=parent))
+        except PermissionError:
+            continue
+    return None
+
+
+class PrivateStage:
+    """Keep the replacement and rollback files on a service-owned mount.
+
+    The service can rename an entry in its own directory, even one owned
+    by root. Pin both directories and never reopen the stage by that name.
+    SQLite resolves procfs paths, so its scratch files stay in trusted storage.
+    """
+
+    def __init__(self, source, directory, required):
+        if not trusted_stage_parent(directory):
+            raise PermissionError("No protected staging directory for SQLite")
+        if shutil.disk_usage(directory).free < required + 64 * 1024**2:
+            raise OSError("Insufficient free space for temporary SQLite files")
+        flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+        self.source = source
+        self.preserve = False
+        with ExitStack() as stack:
+            self.parent = os.open(source.parent, flags)
+            stack.callback(os.close, self.parent)
+            if not os.path.samestat(os.fstat(self.parent), source.parent.lstat()):
+                raise Conflict("Database directory changed")
+            anchor = Path(f"/proc/self/fd/{self.parent}")
+            self.live = anchor / source.name
+            self.name = Path(tempfile.mkdtemp(prefix=".jf-restore-", dir=anchor)).name
+            self.fd = os.open(self.name, flags, dir_fd=self.parent)
+            stack.callback(os.close, self.fd)
+            info = os.fstat(self.fd)
+            # A setgid data directory can also pass its setgid bit to children.
+            if info.st_uid != os.geteuid() or info.st_mode & 0o777 != 0o700 or os.listdir(self.fd):
+                raise PermissionError("Unsafe private staging directory")
+            self.path = Path(f"/proc/self/fd/{self.fd}")
+            stack.callback(self.cleanup)
+            self.verify()
+            self.work = Path(stack.enter_context(tempfile.TemporaryDirectory(
+                prefix=".jf-sqlite-", dir=directory)))
+            self.stack = stack.pop_all()
+
+    def verify(self):
+        if (not os.path.samestat(os.fstat(self.parent), self.source.parent.lstat())
+                or not os.path.samestat(os.fstat(self.fd), os.stat(
+                    self.name, dir_fd=self.parent, follow_symlinks=False))):
+            raise Conflict("Private staging directory changed")
+
+    def publish_copy(self, prepared):
+        self.verify()
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open("replacement.db", flags, 0o600, dir_fd=self.fd), "wb") as out:
+            with prepared.open("rb") as inp:
+                shutil.copyfileobj(inp, out, 1024 * 1024)
+            out.flush()
+            os.fsync(out.fileno())
+        return self.path / "replacement.db"
+
+    def cleanup(self):
+        if self.preserve:
+            return
+        # Never recursively delete a path controlled by the service.
+        names = ["replacement.db", "original.db"]
+        names.extend(prefix + ext for prefix in ("failed", self.source.name) for ext in SUFFIXES)
+        for name in names:
+            with suppress(FileNotFoundError):
+                os.unlink(name, dir_fd=self.fd)
+        with suppress(OSError, Conflict):
+            self.verify()
+            os.rmdir(self.name, dir_fd=self.parent)
+
+
 def restore(directory, name, account, running, actor, plan=None, report=lambda *args, **kw: None,
             expected_source=None):
     chosen = checked_backup(directory, name) if plan is None else None
@@ -564,16 +685,23 @@ def restore(directory, name, account, running, actor, plan=None, report=lambda *
     if source.resolve() != source or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError("Expected a regular local Jellyfin database")
     keep = bool(plan and plan.get("keepBackup", True))
+    required = chosen.stat().st_size if chosen else info.st_size * 2
     if keep:
         check_space(source, directory, info.st_size * 2)
     else:
-        required = chosen.stat().st_size if chosen else info.st_size * 2
         if shutil.disk_usage(source.parent).free < required + 64 * 1024**2:
             raise OSError("Insufficient free space for replacement")
     # Keep the original inode and sidecars until the restored service is stable.
-    stage = Path(tempfile.mkdtemp(prefix=".jf-restore-", dir=source.parent))
+    stage = restore_stage(source, directory)
+    private = None
+    if stage is None:
+        scratch_size = required + (info.st_size if keep or chosen else 0)
+        private = PrivateStage(source, directory, scratch_size)
+        stage = private.path
+    work = private.work if private else stage
+    live = private.live if private else source
     old = stage / "original.db"
-    new = stage / "replacement.db"
+    new = work / "replacement.db"
     switched = False
     saved = []
     safe = None
@@ -613,7 +741,7 @@ def restore(directory, name, account, running, actor, plan=None, report=lambda *
             # view for schema validation. Never publish that view as a backup.
             current = source
             if any(os.path.lexists(str(source) + ext) for ext in SUFFIXES):
-                current = stage / "schema.db"
+                current = work / "schema.db"
                 with current.open("xb") as out:
                     export_to(out, account)
             if validate(current) != schema:
@@ -629,7 +757,13 @@ def restore(directory, name, account, running, actor, plan=None, report=lambda *
                 db.execute("PRAGMA trusted_schema=OFF")
                 if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
                     raise RuntimeError("Cannot preserve WAL mode")
-        with new.open("rb") as f:
+        if private:
+            new = private.publish_copy(new)
+        with os.fdopen(os.open(new, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+            staged = os.fstat(f.fileno())
+            if (not stat.S_ISREG(staged.st_mode) or staged.st_nlink != 1
+                    or staged.st_uid != os.geteuid()):
+                raise ValueError("Invalid replacement database")
             os.fchown(f.fileno(), info.st_uid, info.st_gid)
             os.fchmod(f.fileno(), stat.S_IMODE(info.st_mode))
             if "system.posix_acl_access" in os.listxattr(source):
@@ -646,18 +780,22 @@ def restore(directory, name, account, running, actor, plan=None, report=lambda *
         # Reporting progress and checking the service can both take time.
         if current_source() != expected_source or source_version(source) != version:
             raise Conflict("Database changed before replacement")
-        os.link(source, old, follow_symlinks=False)
+        if private:
+            private.verify()
+        os.link(live, old, follow_symlinks=False)
         for suffix in SUFFIXES:
-            side = Path(str(source) + suffix)
+            side = Path(str(live) + suffix)
             if os.path.lexists(side):
                 if not stat.S_ISREG(side.lstat().st_mode):
                     raise ValueError("Unexpected database sidecar")
                 os.replace(side, stage / side.name)
                 saved.append(side)
         sync_directory(stage)
-        os.replace(new, source)
+        os.replace(new, live)
         switched = True
-        sync_directory(source.parent)
+        sync_directory(live.parent)
+        if private:
+            private.verify()
         if validate(source) != schema:
             raise RuntimeError("Installed database verification failed")
         if running:
@@ -665,7 +803,8 @@ def restore(directory, name, account, running, actor, plan=None, report=lambda *
             stable_start()
         else:
             ensure_stopped()
-        return dict(restored=name, uploaded=(plan.get("cleanup", {}).get("total") or len(plan["changes"])) if plan else 0,
+        return dict(restored=name, uploaded=(plan.get("repair", {}).get("total") or
+                    plan.get("cleanup", {}).get("total") or len(plan["changes"])) if plan else 0,
                     safety=safe["path"] if safe else None, state="active" if running else "inactive")
     except Exception as failure:
         if not (stop_requested or switched or saved) and running:
@@ -678,22 +817,26 @@ def restore(directory, name, account, running, actor, plan=None, report=lambda *
                 ensure_stopped()
                 if switched:
                     for suffix in SUFFIXES:
-                        side = Path(str(source) + suffix)
+                        side = Path(str(live) + suffix)
                         if os.path.lexists(side):
                             os.replace(side, stage / ("failed" + suffix))
-                    os.replace(old, source)
+                    os.replace(old, live)
                 for side in saved:
                     os.replace(stage / side.name, side)
-                sync_directory(source.parent)
+                sync_directory(live.parent)
             if stop_requested and state() != "active":
                 stable_start()
         except Exception as recovery:
             preserve = True
-            raise RuntimeError(f"Recovery incomplete: {recovery}. Check {stage} and {safe}") from failure
+            location = os.readlink(stage) if private else stage
+            raise RuntimeError(f"Recovery incomplete: {recovery}. Check {location} and {safe}") from failure
         return dict(rolledBack=switched, aborted=True, conflict=isinstance(failure, Conflict), reason=str(failure),
                     safety=safe["path"] if safe else None, state=state())
     finally:
-        if not preserve:
+        if private:
+            private.preserve = preserve
+            private.stack.close()
+        elif not preserve:
             shutil.rmtree(stage, ignore_errors=True)
 
 

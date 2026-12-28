@@ -34,6 +34,7 @@ const strings = {
     storageConflict: ["Storage changed or is unavailable. Check the library mounts and reopen the working copy.",
         "Dysk jest niedostępny lub zmienił się punkt montowania. Sprawdź dyski bibliotek i otwórz nową kopię roboczą."],
     recordConflict: ["The record or its dependencies changed on the server", "Rekord lub jego powiązania zmieniły się na serwerze"],
+    repairConflict: ["Repair data changed. Scan a new working copy.", "Dane uległy zmianie. Przeskanuj nową kopię roboczą."],
     cleanupConflict: ["Orphan references changed. Scan a new working copy before cleanup.",
         "Zmieniły się osierocone powiązania. Przeskanuj nową kopię roboczą przed czyszczeniem."],
     validating: ["Verifying database…", "Weryfikacja bazy…"],
@@ -304,7 +305,12 @@ function setTheme() {
 darkMode.addEventListener("change", setTheme);
 setTheme();
 
+const repairUI = createRepair(() => polish ? "pl" : "en",
+    plan => loadPage(currentPage, {action:"repairApply", plan}));
+element("repair").onclick = () => loadPage(currentPage, {action:"repairScan"});
+
 function translate() {
+    repairUI.translate();
     document.documentElement.lang = polish ? "pl" : "en";
     document.querySelectorAll("[data-label]").forEach(node => {
         if (node.id !== "notice" || node.getAttribute("role") !== "alert" && !channel)
@@ -456,6 +462,7 @@ function describeError(message) {
     if (/^Storage (changed|unavailable)/.test(text)) return label("storageConflict");
     if (/^(Dependent record|Record) changed: /.test(text))
         return label("recordConflict") + " · " + text.slice(text.indexOf(": ") + 2);
+    if (text.includes("Repair preview changed")) return label("repairConflict");
     if (text.includes("Cleanup no longer matches")) return label("cleanupConflict");
     if (text.includes(".jfbackup")) return label("invalidPortable");
     if (/Backup list changed|Database replaced\. Reopen backups/.test(text)) return label("staleArchive");
@@ -830,7 +837,7 @@ function showReport(action, result, page = 0) {
         if (!result.history.length) add(body, "p", label("empty"));
         for (const entry of result.history) {
             const section = document.createElement("section");
-            add(section, "strong", [label(entry.action), entry.cleanup && label("orphans"),
+            add(section, "strong", [label(entry.action), entry.repair && repairUI.title(), entry.cleanup && label("orphans"),
                 label(entry.phase), entry.actor || "—"].filter(Boolean).join(" · "));
             add(section, "p", [new Date(entry.updated * 1000).toLocaleString(), entry.uploaded && label("dirty") + " " + entry.uploaded,
                 entry.restored, entry.path, entry.deleted, entry.safety,
@@ -891,7 +898,7 @@ async function uploadChanges(plan) {
         if (result.state) showState(result.state);
         hideBackups();
         const safety = result.safety ? " · " + label("uploadSafety") + " · " + result.safety : "";
-        if (result.uploaded === (plan.cleanup?.total || plan.changes.length)) {
+        if (result.uploaded === (plan.repair?.total || plan.cleanup?.total || plan.changes.length)) {
             if (channel === activeCopy) resetLibrary();
             report(label("uploaded") + " · " + result.uploaded + safety + retentionSummary(result.retention), !!result.retention?.failed);
         } else {
@@ -1177,6 +1184,7 @@ function resetLibrary(reason = "hint", detail = "") {
     element("release").disabled = false;
     element("tools").hidden = element("context").hidden = true;
     element("warning").textContent = "";
+    repairUI.close();
     for (const id of ["comparison", "decision", "sqlDialog", "inspection"]) element(id).close();
     element("inspectionRows").replaceChildren();
     element("clean").onclick = null;
@@ -1295,10 +1303,10 @@ pageCheck.setAttribute("aria-label", pageCheck.title);
 
 function updateTools() {
     uploadControls();
-    element("dirty").textContent = label("dirty") + " · " + lastPage.dirty;
+    element("dirty").textContent = (lastPage.repairPending ? repairUI.title() : label("dirty")) + " · " + lastPage.dirty;
     element("undo").disabled = !lastPage.undo;
     element("compare").disabled = !lastPage.dirty;
-    element("script").disabled = !lastPage.dirty;
+    element("script").disabled = !lastPage.dirty || !!lastPage.repairPending;
     element("runSQL").disabled = false;
     element("clear").disabled = element("remove").disabled = !selected.size;
     element("remove").textContent = label("remove") + " (" + selected.size + ")";
@@ -1519,7 +1527,7 @@ function showDiff(data) {
 
 function renderPage(data) {
     if (data.error) return resetLibrary(data.error, data.detail);
-    if (data.disks || data.orphans || data.extended || data.rejected || data.selection || data.preview || data.diff || data.uploadPlan || data.sqlResult) {
+    if (data.repairReport || data.repairReview || data.disks || data.orphans || data.extended || data.rejected || data.selection || data.preview || data.diff || data.uploadPlan || data.sqlResult) {
         busy(false);
         updateTools();
         element("back").disabled = !lastPage.offset;
@@ -1527,6 +1535,8 @@ function renderPage(data) {
         element("prev").disabled = !currentPage;
         element("next").disabled = (currentPage + 1) * lastPage.limit >= lastPage.total;
         if (data.extended) return;
+        if (data.repairReport) return repairUI.scan(data.repairReport, data.pending);
+        if (data.repairReview) return repairUI.review(data.repairReview.repair, data.repairReview.remaining);
         if (data.disks || data.orphans) return inspectResults(data);
         if (data.sqlResult) {
             showSQL(data.sqlResult);
@@ -1534,14 +1544,16 @@ function renderPage(data) {
             if (element("upload").disabled) return;
             const plan = data.uploadPlan;
             const removed = plan.changes.filter(change => change.remove).length;
-            const counts = plan.cleanup ? label("orphans") + " " + plan.cleanup.total :
+            const forced = plan.repair?.mode === "purge";
+            const counts = plan.repair ? repairUI.title() + " " + plan.repair.total :
+                plan.cleanup ? label("orphans") + " " + plan.cleanup.total :
                 label("editedCount") + " " + (plan.changes.length - removed) +
                 " · " + label("deletedCount") + " " + removed;
             servicePrompt = true;
-            decide(label("upload") + " · " + counts, label("uploadInfo"), label("upload"), () => {
-                plan.keepBackup = element("keepBackup").checked;
+            decide(label("upload") + " · " + counts, label("uploadInfo") + (forced ? " " + repairUI.backup() : ""), label("upload"), () => {
+                plan.keepBackup = forced || element("keepBackup").checked;
                 uploadChanges(plan);
-            }, true);
+            }, !forced);
         } else if (data.rejected) {
             if (data.rejected === "stale") markStale();
             element(element("record").open ? "editError" : "warning").textContent =
@@ -1578,6 +1590,8 @@ function renderPage(data) {
         if (lastPage && lastPage.undo !== data.undo) selected.clear();
         filters.group = data.group;
     }
+    if (data.repairPending && !lastPage?.repairPending)
+        repairUI.review(data.repairPending.repair, data.repairPending.remaining);
     lastPage = data;
     if (element("browser").hidden) {
         customCopy = data.custom || "";
