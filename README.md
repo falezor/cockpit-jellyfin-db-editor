@@ -3,7 +3,14 @@
 Manage a local Jellyfin library from Cockpit. Edit a private working copy,
 review changes and apply them with Cockpit administrative access.
 
-[Download 1.0.2](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.2) · [English guide](cockpit/README.en.md) · [Polska instrukcja](cockpit/README.md) · [Changelog](CHANGELOG.md)
+[Download 1.0.3](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.3) · [English guide](cockpit/README.en.md) · [Polska instrukcja](cockpit/README.md) · [Changelog](CHANGELOG.md)
+
+## Changes in 1.0.3
+
+- Cockpit administrators can create a private working copy from the active Jellyfin WAL database when normal read access is insufficient. Editing still runs under the login account.
+- Plugin updates verify the CLI installer's Ed25519 signature and SHA-256. Four-part local builds accept newer three-part stable releases.
+- Imported backups are validated without root privileges. Leave space for an extra copy plus 64 MiB.
+- The installer shares a lock with administrative operations. Use `--force` to reinstall the same version.
 
 ## Database Repair
 
@@ -29,8 +36,8 @@ If dependencies are missing, use the normal installer and check its output.
 
 | Environment | File |
 | --- | --- |
-| Linux desktop, x86-64 | `Cockpit-Jellyfin-GUI-Installer-1.0.2-x86_64.AppImage` |
-| Server, SSH or terminal | `Cockpit-Jellyfin-CLI-Installer-1.0.2.sh` |
+| Linux desktop, x86-64 | `Cockpit-Jellyfin-GUI-Installer-1.0.3-x86_64.AppImage` |
+| Server, SSH or terminal | `Cockpit-Jellyfin-CLI-Installer-1.0.3.sh` |
 
 Both installers include DEB, RPM and Arch packages. Download the file and
 `SHA256SUMS` from the same release. Verify that your installer is listed as OK.
@@ -42,7 +49,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 For SSH, start the interactive menu as a regular user.
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh
+bash Cockpit-Jellyfin-CLI-Installer-1.0.3.sh
 ```
 
 The CLI always starts in a terminal by default, including on WSLg.

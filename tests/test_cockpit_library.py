@@ -224,6 +224,27 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(len(edit({"action":"select"})["selection"]),75)
         self.assertEqual(edit({"action":"select","query":"absent"})["selection"],[])
 
+    def test_bad_requests_preserve_copy(self):
+        self.live.execute("INSERT INTO BaseItems VALUES ('m','Movie','A','/a')")
+        edit = self.editor().handle
+        edit(dict(action="edit", uid="m", fields={"Name":"Edited"}))
+        for req in (None, [], {"action":[]}, {"detail":[]}, {"group":[]}, {"page":True},
+                    {"ids":[{}]}, {"limit":"25"}, {"fields":{"Name":[]}}, {"plan":"x"}):
+            with self.assertRaises(ValueError):
+                edit(req)
+        self.assertEqual(edit(dict(action="sql", sql="SELECT Name FROM BaseItems"))["sqlResult"]["rows"], [["Edited"]])
+        self.assertEqual(edit(dict(action="undo"))["dirty"], 0)
+
+    @unittest.skipUnless(os.path.exists('/proc/self/statm'), 'Linux')
+    def test_legacy_sql_memory_restored(self):
+        import resource
+        initial = resource.getrlimit(resource.RLIMIT_AS)
+        with self.assertRaises(ValueError):
+            with library["query_memory"](object()):
+                self.assertGreater(resource.getrlimit(resource.RLIMIT_AS)[0], 0)
+                raise ValueError()
+        self.assertEqual(resource.getrlimit(resource.RLIMIT_AS), initial)
+
     def test_sql_read_only_and_script(self):
         self.live.execute("INSERT INTO BaseItems VALUES ('m','Movie','A','/a')")
         edit = self.editor().handle
@@ -338,6 +359,17 @@ class LibraryTest(unittest.TestCase):
             raw = picture(art, [art.parent], large)
             with Image.open(io.BytesIO(base64.b64decode(raw))) as image:
                 self.assertEqual(image.height, limit)
+
+    def test_reject_thumbnail_outside_and_fake(self):
+        folder = self.path.parent / "authorized"
+        folder.mkdir()
+        image = folder / "x.png"
+        image.write_bytes(b"not an image")
+        thumb = library["thumbnail"]
+        self.assertIsNone(thumb(image, [folder]))
+        link = folder / "external.jpg"
+        link.symlink_to(self.path)
+        self.assertIsNone(thumb(link, [folder]))
 
     def test_unreadable_wal(self):
         if not hasattr(os, "geteuid") or os.geteuid() == 0:

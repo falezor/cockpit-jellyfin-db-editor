@@ -6,16 +6,70 @@ from pathlib import Path
 import runpy
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch, Mock
 
 
 if os.name != "posix":
     raise unittest.SkipTest("Cockpit administrative actions require Linux")
+import pwd
 admin = runpy.run_path(str(Path(__file__).resolve().parents[1] / "cockpit/admin.py"))
 
 
 class AdminTest(unittest.TestCase):
+    def test_live_session_transfer_includes_wal(self):
+        lib = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'cockpit/library.py'))
+        self.assertTrue(Path(str(self.source) + '-wal').stat().st_size)
+        actor = pwd.getpwuid(os.getuid())
+        errors = []
+        def run(data):
+            try:
+                admin['send_session_copy'](actor.pw_name, data['snapshot'], data['source'], actor)
+            except Exception as exc:
+                errors.append(exc)
+        def request(data):
+            thread = threading.Thread(target=run, args=(data,), daemon=True)
+            thread.start()
+            self.addCleanup(thread.join, 2)
+        def export(out, account):
+            admin['export_snapshot'](self.source, lambda: 'active', out)
+            out.flush()
+        original = lib['snapshot']
+        def denied(path, work):
+            if path == self.source:
+                raise sqlite3.OperationalError('attempt to write a readonly database')
+            original(path, work)
+        with patch.dict(admin['DIAG'], database_path=lambda: (self.source, 'default')), \
+                patch.dict(admin['send_session_copy'].__globals__, export_to=export), \
+                patch.dict(lib['snapshot'].__globals__, snapshot=denied, send=request, peer_uid=lambda c:0):
+            with lib['working_copy'](self.source, lambda:'active', allow_service=True) as db:
+                self.assertEqual(db.execute('SELECT Name FROM BaseItems').fetchone(), ('Demo',))
+                db.execute('PRAGMA query_only=OFF')
+                db.execute("UPDATE BaseItems SET Name='private'")
+                db.commit()
+            self.assertEqual(self.live.execute('SELECT Name FROM BaseItems').fetchone(), ('Demo',))
+            self.assertFalse(errors)
+            with self.assertRaises(lib['SourceChanged']):
+                with lib['working_copy'](self.source, lambda:'active', allow_service=False):
+                    self.fail('custom paths cannot ask for service access')
+
+    def test_session_copy_rejects_stale_source(self):
+        with patch.dict(admin['DIAG'], database_path=lambda: (self.source, 'default')):
+            with self.assertRaises(RuntimeError):
+                admin['send_session_copy']('test', '0'*64, '0:0', None)
+
+    def test_session_copy_rejects_unprivileged_sender(self):
+        import socket
+        lib = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'cockpit/library.py'))
+        def connect(data):
+            with socket.socket(socket.AF_UNIX) as conn:
+                conn.connect(chr(0) + 'jf-copy-' + data['snapshot'])
+        with patch.dict(lib['snapshot'].__globals__, send=connect, peer_uid=lambda c:1000):
+            with self.assertRaises(PermissionError):
+                with lib['service_copy'](self.source):
+                    self.fail('unexpected sender')
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -27,6 +81,29 @@ class AdminTest(unittest.TestCase):
         self.live.execute("CREATE TABLE BaseItems(Id, Type, Name, Path)")
         self.live.execute("INSERT INTO BaseItems VALUES (1,'Movie','Demo','/file')")
         self.live.commit()
+
+    def test_import_process_drops_root(self):
+        account = Mock(pw_uid=65534, pw_gid=65534)
+        with patch("os.geteuid", return_value=0), patch("pwd.getpwnam", return_value=account), \
+             patch("subprocess.run", return_value=Mock(returncode=0)) as run:
+            admin["validate_import"](self.source)
+        opts = run.call_args.kwargs
+        self.assertEqual((opts["user"], opts["group"], opts["extra_groups"]), (65534,65534,[]))
+        self.assertEqual(opts["stdin"].mode, "rb")
+        self.assertNotIn(str(self.source), run.call_args.args[0])
+
+    def test_admin_json_shape(self):
+        for plan in ([], {"source":[]}, {"source":"1:2","changes":[[]]},
+                     {"source":"1:2","changes":[{"before":123,"remove":True}]}):
+            with self.assertRaises(ValueError):
+                admin["parse_plan"](json.dumps(plan).encode())
+
+    def test_private_diagnostic(self):
+        with patch("syslog.syslog") as write:
+            error = admin["DIAG"]["diagnostic"](OSError(13, "private-data"))
+        self.assertEqual(error, "Operation failed")
+        self.assertNotIn("private-data", str(write.call_args))
+        self.assertIn("errno=13", str(write.call_args))
 
     def test_history_migration_and_cursor(self):
         old = [{"n": i} for i in reversed(range(100))]

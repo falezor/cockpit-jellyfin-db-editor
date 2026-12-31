@@ -54,7 +54,7 @@ def export_file(path, output, origin):
 
 def receive(source, size, output, directory, portable=False):
     """Read exactly one framed file. The caller publishes only after validation."""
-    if size < 512 or size % 512 not in (0, HEADER_SIZE):
+    if type(size) is not int or not 512 <= size <= 32 * 1024**3 or size % 512 not in (0, HEADER_SIZE):
         raise ValueError("Invalid SQLite file size")
     if size > shutil.disk_usage(directory).free - 64 * 1024**2:
         raise ValueError("Insufficient free space")
@@ -89,3 +89,29 @@ def receive(source, size, output, directory, portable=False):
     output.flush()
     os.fsync(output.fileno())
     return origin
+
+def validate_stream():
+    import sys
+    import tempfile
+    import resource
+    if os.geteuid() == 0:
+        return 1
+    resource.setrlimit(resource.RLIMIT_AS, (768 << 20, 768 << 20))
+    size = os.fstat(0).st_size
+    if not 512 <= size <= 32 * 1024**3:
+        return 1
+    if shutil.disk_usage("/var/tmp").free < size + (64 << 20):
+        return 2
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="jf-validate-") as folder:
+        path = Path(folder) / "copy.db"
+        with path.open("xb") as target:
+            shutil.copyfileobj(sys.stdin.buffer, target, BLOCK)
+        validate_database(path)
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] != ["--validate-stdin"]:
+        sys.exit(1)
+    sys.exit(validate_stream())

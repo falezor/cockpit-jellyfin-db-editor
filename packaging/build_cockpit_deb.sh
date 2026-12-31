@@ -5,6 +5,10 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(realpath -m "${1:-"$root/dist"}")
 cd "$root/cockpit"
 version=$(python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
+[[ $version =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(\.[0-9]{1,6}|-rc[0-9]+)?$ ]] || {
+    echo 'Invalid Cockpit version' >&2
+    exit 1
+}
 deb_version=${version/-rc/~rc}
 name=cockpit-jellyfin-db-editor
 mkdir -p "$out"
@@ -91,7 +95,7 @@ Architecture: all
 Section: admin
 Priority: optional
 Maintainer: falezor <falezor@users.noreply.github.com>
-Depends: cockpit-bridge, cockpit-system, python3 (>= 3.10), python3-pil, systemd
+Depends: cockpit-bridge, cockpit-system, python3 (>= 3.10), python3-pil, python3-cryptography, systemd
 Description: Jellyfin working copy editor and diagnostics for Cockpit
  Browse private temporary snapshots and inspect systemd state, database
  permissions and mount points for the current Cockpit account.

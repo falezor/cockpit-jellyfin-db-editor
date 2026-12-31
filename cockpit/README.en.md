@@ -1,8 +1,8 @@
-# Jellyfin DB Editor for Cockpit 1.0.2
+# Jellyfin DB Editor for Cockpit 1.0.3
 
 [Polska instrukcja](README.md)
 
-Version 1.0.2 targets a local Jellyfin server managed by
+Version 1.0.3 targets a local Jellyfin server managed by
 `jellyfin.service`. Containerized and remote Jellyfin instances are outside
 the scope of this release. Install Cockpit and Python 3.10 or later on a systemd host.
 Pillow provides thumbnails. The RPM and Arch packages are experimental.
@@ -12,6 +12,11 @@ Pillow provides thumbnails. The RPM and Arch packages are experimental.
 Scan a working copy, restore the Jellyfin placeholder and review orphaned viewing history. Deleting history forces a backup on upload. Use **Undo** to discard a pending repair.
 
 ## Plugin updates
+
+Local builds append a revision, for example `1.0.2.23`. Install them manually.
+Reinstalling with `--force` requires all four numbers to match. The updater
+skips `1.0.2` and accepts `1.0.3`. Only three-part stable releases from the
+public repository are eligible for automatic updates.
 
 To reinstall the same version, use the CLI flag `--force` or select **Reinstall the same version** in the installer.
 
@@ -31,16 +36,16 @@ If dependencies are missing, use the normal installer and check its output.
 
 Finish any pending work before updating. Reloading the page discards
 unsent edits. Wait for any server operation to finish. Download the bundled
-installer from the [official release](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.2) and run
+installer from the [official release](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.3) and run
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh
+bash Cockpit-Jellyfin-CLI-Installer-1.0.3.sh
 ```
 
 This installer selects APT, DNF, Zypper or Pacman on recognized hosts.
 All packages are embedded and checked against a SHA-256 hash in the script.
 Package dependencies may require network access. On x86-64 Linux, mark
-`Cockpit-Jellyfin-GUI-Installer-1.0.2-x86_64.AppImage` executable
+`Cockpit-Jellyfin-GUI-Installer-1.0.3-x86_64.AppImage` executable
 and double-click it as a regular user.
 Use `--appimage-extract-and-run` if FUSE is unavailable. The AppImage wraps
 the same bundled installer. The CLI script defaults to the terminal even on
@@ -54,7 +59,7 @@ host checks and `--verify` for package verification. Use sudo for direct
 `--install`, `--update` and `--uninstall`. Update requires an existing installation.
 
 To replace a build with the same version, choose **Reinstall the same version**
-in the GUI or terminal menu, or run `sudo bash ./Cockpit-Jellyfin-CLI-Installer-1.0.2.sh --force`
+in the GUI or terminal menu, or run `sudo bash ./Cockpit-Jellyfin-CLI-Installer-1.0.3.sh --force`
 using your installer filename. The CLI also accepts `--update --force`. Reinstallation
 requires an exact version match and keeps SHA-256 and downgrade checks enabled.
 
@@ -72,7 +77,7 @@ on an Ubuntu server. Other distributions and ARM hardware need validation.
 For manual installation on Debian or Ubuntu from a local build, run
 
 ```sh
-sudo apt install ./cockpit-jellyfin-db-editor_1.0.2_all.deb
+sudo apt install ./cockpit-jellyfin-db-editor_1.0.3_all.deb
 ```
 
 Reload Cockpit, open Jellyfin DB Editor and check Server diagnostics.
@@ -147,5 +152,21 @@ is reported by the client. Each account stores settings and remembered mounts
 under `~/.config/cockpit-jellyfin-db-editor/`.
 
 Select Uninstall in either installer or use
-`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh --uninstall`.
+`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.3.sh --uninstall`.
 Jellyfin data, backups, history and per-account settings remain on disk.
+
+## Update verification
+
+In-panel updates require python3-cryptography, an Ed25519 signature for the CLI
+installer (`.sh.sig`) and a matching SHA-256 digest. Without a pinned public key
+installation is blocked. Manually running the script does not check its own
+signature. Backup imports are capped at 32 GiB.
+
+### Security in 1.0.3
+
+Installation shares a lock with administrative operations from the first install.
+SQLite validation of imported backups runs without root privileges. Allow space
+for another copy in `/var/tmp` plus 64 MiB and a five-minute validation timeout.
+Administrators can use `sudo journalctl -t cockpit-jellyfin-db-editor` or the local authpriv log.
+
+If SQLite needs WAL access, enable Administrative access and retry. The service account creates the snapshot without stopping Jellyfin. Editing stays under your login account. Custom paths never use this helper.

@@ -12,6 +12,8 @@ import re
 import runpy
 import shutil
 import signal
+import socket
+import struct
 import sqlite3
 import stat
 import subprocess
@@ -138,6 +140,24 @@ def interrupted_transfer(signum, frame):
     raise InterruptedError("Backup transfer interrupted or timed out")
 
 
+def validate_import(path):
+    # Pass a read-only fd, never grant access to the private backup directory.
+    options = {}
+    if os.geteuid() == 0:
+        account = pwd.getpwnam("nobody")
+        if account.pw_uid == 0:
+            raise PermissionError("Missing validation account")
+        options = dict(user=account.pw_uid, group=account.pw_gid, extra_groups=[])
+    with path.open("rb") as source:
+        result = subprocess.run([sys.executable, "-I", "-B", str(HERE / "jf_backup.py"), "--validate-stdin"],
+                                env=ENV, cwd="/", stdin=source, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=300, **options)
+    if result.returncode == 2:
+        raise ValueError("Insufficient free space for validation")
+    if result.returncode:
+        raise ValueError("Invalid SQLite backup")
+
+
 def import_backup(directory, actor, size, source, output, portable=False):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     final = directory / f"jellyfin-{stamp}-imported.db"
@@ -152,7 +172,7 @@ def import_backup(directory, actor, size, source, output, portable=False):
         if read_transfer(source, 1):
             raise ValueError("Unexpected trailing data")
         path = Path(out.name)
-        PORTABLE["validate_database"](path)
+        validate_import(path)
         if actor:
             try:
                 os.setxattr(out.fileno(), "user.cockpit_account", actor.encode())
@@ -308,8 +328,11 @@ class Conflict(Exception):
 def parse_plan(raw):
     if not raw or len(raw) > MAX_PLAN:
         raise ValueError("Invalid upload size")
-    plan = json.loads(raw)
-    if not isinstance(plan, dict) or not re.fullmatch(r"\d+:\d+", plan.get("source", "")):
+    try:
+        plan = json.loads(raw)
+    except RecursionError:
+        raise ValueError("Invalid upload structure") from None
+    if not isinstance(plan, dict) or not isinstance(plan.get("source"), str) or not re.fullmatch(r"\d+:\d+", plan.get("source", "")):
         raise ValueError("Invalid source")
     if not isinstance(plan.get("keepBackup", True), bool):
         raise ValueError("Invalid backup preference")
@@ -325,6 +348,7 @@ def parse_plan(raw):
         report = plan["cleanup"]
         if (changes != [] or not isinstance(report, dict) or type(report.get("total")) is not int
                 or report["total"] <= 0 or not isinstance(report.get("tables"), dict)
+                or not isinstance(report.get("digest"), str)
                 or not re.fullmatch(r"[a-f0-9]{64}", report.get("digest", ""))):
             raise ValueError("Invalid cleanup")
         return plan
@@ -332,8 +356,10 @@ def parse_plan(raw):
         raise ValueError("Invalid change count")
     ids = set()
     for change in changes:
-        uid = change["id"]
-        fields = change["fields"]
+        if not isinstance(change, dict) or not isinstance(change.get("before"), str) or "remove" not in change:
+            raise ValueError("Invalid change")
+        uid = change.get("id")
+        fields = change.get("fields")
         if (not isinstance(uid, str) or not uid or uid in ids or not isinstance(fields, dict)
                 or not isinstance(change["remove"], bool) or bool(fields) == change["remove"]
                 or not re.fullmatch(r"[a-f0-9]{64}", change["before"])
@@ -342,7 +368,8 @@ def parse_plan(raw):
         for key, value in fields.items():
             LIB["clean_field"](key, value)
         ids.add(uid)
-    if any(c["remove"] for c in changes) and not re.fullmatch(r"[a-f0-9]{64}", plan.get("storage", "")):
+    if any(c["remove"] for c in changes) and (not isinstance(plan.get("storage"), str) or
+            not re.fullmatch(r"[a-f0-9]{64}", plan["storage"])):
         raise ValueError("Missing storage check")
     return plan
 
@@ -551,7 +578,7 @@ def tracked_restore(directory, name, account, running, actor, plan=None, expecte
         outcome = restore(directory, name, account, running, actor, plan, report, expected_source)
     except Exception as exc:
         report("recoveryFailed" if result["phase"] == "recovering" else "operationError",
-               False, reason=str(exc))
+               False, reason=DIAG["diagnostic"](exc))
         raise
     phase = ("conflict" if outcome.get("conflict") else "rollbackDone" if outcome.get("rolledBack")
              else "aborted" if outcome.get("aborted") else "completed")
@@ -830,7 +857,7 @@ def restore(directory, name, account, running, actor, plan=None, report=lambda *
             preserve = True
             location = os.readlink(stage) if private else stage
             raise RuntimeError(f"Recovery incomplete: {recovery}. Check {location} and {safe}") from failure
-        return dict(rolledBack=switched, aborted=True, conflict=isinstance(failure, Conflict), reason=str(failure),
+        return dict(rolledBack=switched, aborted=True, conflict=isinstance(failure, Conflict), reason=DIAG["diagnostic"](failure),
                     safety=safe["path"] if safe else None, state=state())
     finally:
         if private:
@@ -898,16 +925,44 @@ def compare_databases(directory, left, right, account):
     return dict(counts=counts, rows=rows)
 
 
+def send_session_copy(actor, token, expected, account):
+    if not re.fullmatch("[0-9a-f]{64}", token) or not actor:
+        raise ValueError("Invalid snapshot request")
+    source, _ = DIAG["database_path"]()
+    def check_source():
+        info = source.lstat()
+        if not stat.S_ISREG(info.st_mode) or expected != f"{info.st_dev}:{info.st_ino}":
+            raise RuntimeError("Database changed")
+    check_source()
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(60)
+        conn.connect("\0jf-copy-" + token)
+        peer = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+        if peer != pwd.getpwnam(actor).pw_uid:
+            raise PermissionError("Wrong session owner")
+        check_space(source, Path(tempfile.gettempdir()))
+        with tempfile.TemporaryFile() as out:
+            export_to(out, account)
+            check_source()
+            size = os.fstat(out.fileno()).st_size
+            conn.sendall(size.to_bytes(8, "big"))
+            conn.sendfile(out, count=size)
+    return {"ok": True}
+
+
 def perform(action, name="", actor="", plan=None):
     if os.geteuid() != 0 or action not in ("start", "stop", "backup", "list", "restore", "deleteBackup",
                                           "upload", "status", "history", "compare", "importBackup",
-                                          "downloadBackup", "retention", "pluginUpdate"):
+                                          "downloadBackup", "retention", "pluginUpdate", "sessionCopy"):
         raise PermissionError("Cockpit administrative access required")
     BACKUPS.mkdir(mode=0o700, exist_ok=True)
     info = BACKUPS.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
         raise PermissionError("Unsafe backup directory")
-    with (BACKUPS / ".lock").open("a") as lock:
+    fd = os.open(BACKUPS / ".lock", os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "a") as lock:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise PermissionError("Unsafe lock file")
         if action == "status":
             job = read_status(BACKUPS, lock)
             job.update(state=state(), source=current_source())
@@ -930,7 +985,7 @@ def perform(action, name="", actor="", plan=None):
             try:
                 result = locked_action(action, name, actor, plan)
             except Exception as exc:
-                remember(BACKUPS, dict(record, updated=time.time(), phase="operationError", reason=str(exc)))
+                remember(BACKUPS, dict(record, updated=time.time(), phase="operationError", reason=DIAG["diagnostic"](exc)))
                 raise
             details = {k:v for k,v in result.items() if k not in ("backups","revision")}
             remember(BACKUPS, dict(record, updated=time.time(), phase="completed", **details))
@@ -960,12 +1015,16 @@ def locked_action(action, name, actor, plan):
     status = DIAG["service_status"]()
     if action == "compare" and plan != "current":
         return compare_databases(BACKUPS, name, plan, None)
-    if action in ("backup", "restore", "upload", "compare"):
+    if action in ("backup", "restore", "upload", "compare", "sessionCopy"):
         if status["state"] not in ("active", "inactive") or not status["user"]:
             raise RuntimeError("Check Jellyfin service status and service user")
         account = pwd.getpwnam(status["user"])
         if account.pw_uid == 0:
             raise PermissionError("Expected unprivileged Jellyfin account")
+        if action == "sessionCopy":
+            if status["state"] != "active":
+                raise RuntimeError("Service state changed")
+            return send_session_copy(actor, name, plan, account)
         if action == "compare":
             return compare_databases(BACKUPS, name, plan, account)
         if action == "upload":
@@ -988,6 +1047,8 @@ def main():
     if action == "export" and os.geteuid() != 0:
         source, _ = DIAG["database_path"]()
         export_snapshot(source, lambda: DIAG["service_status"]()["state"], sys.stdout.buffer)
+    elif action == "sessionCopy":
+        print(json.dumps(perform(action, args[1], actor, args[2])))
     elif action in ("importBackup", "downloadBackup", "retention"):
         if action == "importBackup":
             for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
@@ -1032,4 +1093,4 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        sys.exit(str(exc) or type(exc).__name__)
+        sys.exit(DIAG["diagnostic"](exc))

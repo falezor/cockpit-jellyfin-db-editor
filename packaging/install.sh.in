@@ -7,6 +7,25 @@ umask 022
 name=cockpit-jellyfin-db-editor
 version='@VERSION@'
 die() { echo "Error: $*" >&2; exit 1; }
+# Compute the digest before prompting. Only the invoking user opens the
+# original path. The privileged shell reads stdin into a private directory.
+elevate() {
+    local script=$1 operation=$2 expected=$3
+    local -a elevate_cmd=()
+    if (( EUID != 0 )); then elevate_cmd=(/usr/bin/sudo); fi
+    "${elevate_cmd[@]}" /bin/bash -c '
+        set -euo pipefail
+        export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+        umask 077
+        dir=$(mktemp -d /var/tmp/cockpit-jf-root.XXXXXXXX)
+        trap "rm -f -- $dir/run.sh; rmdir -- $dir" EXIT
+        cat > "$dir/run.sh"
+        actual=$(sha256sum < "$dir/run.sh")
+        [[ $actual == "$2  -" ]] || { echo "Installer changed" >&2; exit 1; }
+        /bin/bash -- "$dir/run.sh" "$1" </dev/tty
+    ' installer "$operation" "$expected" < "$script"
+}
+
 usage() {
     echo "Usage: bash $0 [--gui | --menu | --check | --install | --update | --force | --uninstall | --verify]"
     echo "--force reinstalls the same installed version only. Also accepts --update --force or --install --force."
@@ -212,23 +231,27 @@ open_terminal() {
     fi
     dir=$(mktemp -d /tmp/cockpit-jf-ui.XXXXXXXX)
     install -m 600 -- "$0" "$dir/installer.sh"
+    [[ $(sha256sum < "$dir/installer.sh") == "$expected  -" ]] || die "Installer changed"
     # Expand the positional parameters in the terminal's shell.
     # shellcheck disable=SC2016
-    "${launch[@]}" /bin/bash -c '
+    "${launch[@]}" /bin/bash -c "$(declare -f elevate)"$'\n''
         trap '\''rm -f -- "$1/installer.sh"; rmdir -- "$1"'\'' EXIT
-        if [[ $2 == --menu || $EUID == 0 ]]; then
+        if [[ $2 == --menu ]]; then
             /bin/bash "$1/installer.sh" "$2"
         else
-            sudo /bin/bash "$1/installer.sh" "$2"
+            elevate "$1/installer.sh" "$2" "$3"
         fi
         code=$?
         if [[ $2 != --menu || $code != 0 ]]; then
             read -r -p "Press Enter to close / Enter, aby zamknąć… " _
         fi
         exit "$code"
-    ' installer "$dir" "$1"
+    ' installer "$dir" "$1" "$expected"
 }
 menu() {
+    local expected
+    expected=$(sha256sum < "$0")
+    expected=${expected%% *}
     local title="Cockpit · Jellyfin DB Editor $version" choice i
     local summary
     summary="${PRETTY_NAME:-$ID} · $(uname -m) · $manager"
@@ -279,11 +302,7 @@ menu() {
     action=${actions[choice-1]}
     [[ -t 0 ]] || die "Use an explicit action outside a terminal."
     local code=0
-    if (( EUID != 0 )); then
-        sudo /bin/bash -- "$0" "$action" || code=$?
-    else
-        /bin/bash -- "$0" "$action" || code=$?
-    fi
+    elevate "$0" "$action" "$expected" || code=$?
     read -r -p "Press Enter to close / Enter, aby zamknąć… " _ || :
     return "$code"
 }
@@ -316,11 +335,13 @@ run_action() {
     local operation=install
     if [[ $action != --verify && $action != --check ]]; then
         (( EUID == 0 )) || die "Run with sudo bash $0 $action"
-        lock=/var/backups/cockpit-jellyfin-db-editor/.lock
-        if [[ -f $lock ]]; then
-            exec 9<"$lock"
-            flock -n -x 9 || die "A server operation is in progress. Try again later."
-        fi
+        local store=/var/backups/cockpit-jellyfin-db-editor
+        mkdir -m 700 -- "$store" 2>/dev/null || [[ -d $store ]] || die "Cannot create backup directory"
+        [[ ! -L $store && $(stat -c '%u:%a' -- "$store") == 0:700 ]] || die "Unsafe backup directory"
+        lock=$store/.lock
+        [[ ! -L $lock && ( ! -e $lock || -f $lock ) ]] || die "Unsafe lock"
+        exec 9>>"$lock"
+        flock -n -x 9 || die "A server operation is in progress. Try again later."
     fi
     if [[ $action == --uninstall ]]; then
         change_package remove
@@ -354,13 +375,16 @@ check_version() {
     /usr/bin/python3 -I -B - "$1" "$2" "$3" <<'PY'
 import sys,json,re
 def key(value):
-    m=re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?',value)
+    m=re.fullmatch(r'([0-9]{1,6}(?:\.[0-9]{1,6}){2})(?:\.([0-9]{1,6})|-rc([0-9]+))?',value)
     if not m:
         sys.exit("Unrecognized plugin version")
-    return (*map(int,m.groups()[:3]),m[4] is None,int(m[4] or 0))
+    # RC < stable < local build, then compare the build number numerically.
+    return (*map(int,m[1].split('.')),m[3] is None,m[2] is not None,int(m[2] or m[3] or 0))
 with open(sys.argv[1]) as f:
     installed=json.load(f)['version']
 print("Installed:",installed)
+if sys.argv[3]=='--update' and installed == sys.argv[2]:
+    sys.exit("This version is already installed. Use --force to reinstall it.")
 if sys.argv[3]!='--check' and key(installed)>key(sys.argv[2]):
     sys.exit("Refusing to downgrade the installed plugin.")
 if sys.argv[3]=='--force' and installed != sys.argv[2]:

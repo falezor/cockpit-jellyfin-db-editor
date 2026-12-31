@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 · 2026-12-31
+
+- Cockpit administrators can create a private working copy from the active Jellyfin WAL database when normal read access is insufficient. Editing still runs under the login account.
+- Plugin updates verify the CLI installer's Ed25519 signature and SHA-256. Four-part local builds accept newer three-part stable releases.
+- Imported backups are validated without root privileges. Leave space for an extra copy plus 64 MiB.
+- The installer shares a lock with administrative operations. Use `--force` to reinstall the same version.
+
 ## 1.0.2 · 2026-12-28
 
 - **Database Repair** checks foreign keys, restores the missing Jellyfin placeholder and previews orphaned viewing history on a private copy. Review or undo the repair before upload. Deleting orphaned history requires a backup.

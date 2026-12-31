@@ -22,10 +22,20 @@ helper=$(realpath "$(dirname "$0")/../cockpit/updates.py")
     if (check_version "$manifest" "$version" --force) 2>/dev/null; then exit 1; fi
     echo '{"version":"1.0.2"}' > "$manifest"
     check_version "$manifest" "$version" --force
+    if check_version "$manifest" "$version" --update 2>/dev/null; then exit 1; fi
     check_version "$manifest" 1.0.3 --update
     for target in 1.0.1 1.0.3; do
         if check_version "$manifest" "$target" --force 2>/dev/null; then exit 1; fi
     done
+    check_version "$manifest" 1.0.2.1 --update
+    echo '{"version":"1.0.2.23"}' > "$manifest"
+    check_version "$manifest" 1.0.2.23 --force
+    check_version "$manifest" 1.0.2.24 --update
+    check_version "$manifest" 1.0.3 --update
+    for target in 1.0.2 1.0.2.9 1.0.2.23.1 1.0.2.23-rc1; do
+        if check_version "$manifest" "$target" --update 2>/dev/null; then exit 1; fi
+    done
+    if check_version "$manifest" 1.0.2.24 --force 2>/dev/null; then exit 1; fi
     package=/tmp/mock-package
     apt-get() { echo "apt-get $*"; }
     dnf() { echo "dnf $*"; }
@@ -35,7 +45,16 @@ helper=$(realpath "$(dirname "$0")/../cockpit/updates.py")
     [[ $(manager=dnf change_package reinstall) == "dnf reinstall $package" ]]
     [[ $(manager=zypper change_package reinstall) == "zypper install --force $package" ]]
     [[ $(manager=pacman change_package reinstall) == "pacman -U $package" ]]
-    echo 'Reinstall tests passed.'
+    # Exercise the actual DEB guard only, without invoking the package builder.
+    guard=$(sed -n '/^\[\[ \$version =~/,/^}/p' "$(dirname "$0")/../packaging/build_cockpit_deb.sh")
+    [[ -n $guard ]]
+    for candidate in 1.0.2 1.0.2.3 1.0.2-rc1; do
+        version=$candidate bash -c "$guard"
+    done
+    for candidate in 1.0.2.3.4 1/0/2 1.0.2b ''; do
+        if version=$candidate bash -c "$guard" 2>/dev/null; then exit 1; fi
+    done
+    echo 'Reinstall and version guard tests passed.'
 )
 if [[ ${1:-} == --template-only ]]; then exit 0; fi
 cd "$(realpath "$1")"

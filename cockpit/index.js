@@ -166,6 +166,10 @@ const strings = {
     serviceFailed: ["Could not confirm completion. Check service status and backups.",
         "Nie udało się potwierdzić wykonania. Sprawdź stan usługi i backupy."],
     verified: ["Backup verified", "Backup zweryfikowany"],
+    walAccess: ["Enable Administrative access in Cockpit and retry to copy the active Jellyfin database.",
+                "Włącz dostęp administracyjny w Cockpicie i ponów tworzenie kopii działającej bazy Jellyfina."],
+    copyFailed: ["Could not copy the live database. Check service status and free space, then retry.",
+                 "Nie udało się skopiować aktywnej bazy. Sprawdź stan usługi i wolne miejsce, następnie ponów próbę."],
     unstable: ["Cannot confirm a clean stop. Check Jellyfin and the WAL/SHM files, then retry.",
                "Nie można potwierdzić bezpiecznego zatrzymania. Sprawdź stan Jellyfina oraz pliki WAL/SHM i ponów próbę."],
     collection: ["Library", "Biblioteka"],
@@ -390,7 +394,7 @@ async function savePreferences(values, panelOnly = false) {
             if (lastPage) loadPage(0);
         }
     } catch (error) {
-        element(element("options").open ? "settingsError" : "warning").textContent = error.message;
+        element(element("options").open ? "settingsError" : "warning").textContent = describeError(error.message);
     } finally {
         button.disabled = element("settings").disabled = false;
     }
@@ -456,12 +460,13 @@ function markStale() {
 
 function describeError(message) {
     const text = String(message || "");
-    if (text.includes("Recovery incomplete")) return label("recoveryFailed") + " " + text;
+    if (!text) return "";
+    if (text.includes("Recovery incomplete")) return label("recoveryFailed");
     if (text.includes("Incompatible database schema")) return label("wrongSchema");
     if (/^Database (changed |replaced$)/.test(text)) return label("changedDuringWrite");
     if (/^Storage (changed|unavailable)/.test(text)) return label("storageConflict");
     if (/^(Dependent record|Record) changed: /.test(text))
-        return label("recordConflict") + " · " + text.slice(text.indexOf(": ") + 2);
+        return label("recordConflict");
     if (text.includes("Repair preview changed")) return label("repairConflict");
     if (text.includes("Cleanup no longer matches")) return label("cleanupConflict");
     if (text.includes(".jfbackup")) return label("invalidPortable");
@@ -469,7 +474,7 @@ function describeError(message) {
     if (text.includes("Another operation is running")) return label("locked");
     if (/Invalid SQLite|standalone SQLite|Incomplete SQLite|Unexpected database length|no such table: BaseItems|Missing Jellyfin BaseItems/i.test(text))
         return label("invalidBackup");
-    return /insufficient free space|no space left on device/i.test(text) ? label("noSpace") : text;
+    return /insufficient free space|no space left on device/i.test(text) ? label("noSpace") : label("failedEdit");
 }
 
 function bytes(size) {
@@ -564,6 +569,7 @@ function syncAccess() {
         servicePrompt = false;
     }
     if (!admin) {
+        if (snapshotJob) resetLibrary("walAccess");
         clearTimeout(jobTimer);
         jobRequest++;
         jobRunning = false;
@@ -1045,7 +1051,7 @@ async function refresh() {
         setStatus(label("updated") + " · " + new Date().toLocaleTimeString());
     } catch (error) {
         element("summary").hidden = element("report").hidden = true;
-        setStatus(label("error") + " " + error.message, "alert");
+        setStatus(label("error") + " " + describeError(error.message), "alert");
     } finally {
         element("refresh").disabled = element("recheck").disabled = false;
     }
@@ -1075,6 +1081,7 @@ for (const action of ["start", "stop", "backup"]) {
 }
 element("decision").addEventListener("close", () => { servicePrompt = false; });
 let channel = null;
+let snapshotJob = null;
 let currentPage = 0;
 let filters = {};
 const updateHelper = ["/usr/bin/python3", "-I", "-B", "/usr/lib/cockpit-jellyfin-db-editor/updates.py"];
@@ -1170,6 +1177,9 @@ function busy(value) {
 }
 
 function resetLibrary(reason = "hint", detail = "") {
+    const pending = snapshotJob;
+    snapshotJob = null;
+    pending?.close("terminated");
     copySource = null;
     staleCopy = false;
     element("staleCopy").hidden = true;
@@ -1633,6 +1643,23 @@ function renderPage(data) {
     element("next").disabled = end >= data.total;
 }
 
+async function copyLiveDatabase(proc, data) {
+    if (!admin || !loginAccount) return resetLibrary("walAccess");
+    if (snapshotJob) return resetLibrary("copyFailed");
+    try {
+        snapshotJob = cockpit.spawn(
+            ["/usr/bin/python3", "-I", "-B", "/usr/lib/cockpit-jellyfin-db-editor/admin.py",
+             "sessionCopy", loginAccount, data.snapshot, data.source],
+            {superuser: "require", err: "message"});
+        const result = JSON.parse(await snapshotJob);
+        if (channel === proc && !result.ok) resetLibrary("copyFailed");
+    } catch (error) {
+        if (channel === proc) resetLibrary("copyFailed");
+    } finally {
+        if (channel === proc) snapshotJob = null;
+    }
+}
+
 function openLibrary() {
     if (channel || updating) return;
     filters = {query: "", type: "", group: "", lib: "", problems: false, offset: 0};
@@ -1656,6 +1683,10 @@ function openLibrary() {
             try {
                 for (const line of lines) if (line && channel === proc) {
                     const data = JSON.parse(line);
+                    if (data.snapshot) {
+                        copyLiveDatabase(proc, data);
+                        continue;
+                    }
                     if (!data.progress) {
                         deadline = Date.now() + (data.minutes || prefs.minutes) * 60000;
                         tick();
@@ -1663,18 +1694,18 @@ function openLibrary() {
                     renderPage(data);
                 }
             } catch (error) {
-                resetLibrary("disconnected", error.message);
+                resetLibrary("disconnected");
             }
         });
         const ended = error => {
             if (channel === proc) {
                 channel = null;
-                resetLibrary("disconnected", error?.message);
+                resetLibrary("disconnected");
             }
         };
         proc.then(() => ended(), ended);
     } catch (error) {
-        resetLibrary("disconnected", error.message);
+        resetLibrary("disconnected");
     }
 }
 
@@ -1687,7 +1718,7 @@ function loadPage(page, options = {}) {
         const {limit, thumbnails, minutes} = prefs;
         channel.input(JSON.stringify({...filters, page, limit, thumbnails, minutes, ...options}) + "\n", true);
     } catch (error) {
-        resetLibrary("disconnected", error.message);
+        resetLibrary("disconnected");
     }
 }
 

@@ -1,4 +1,4 @@
-# Jellyfin DB Editor dla Cockpita 1.0.2
+# Jellyfin DB Editor dla Cockpita 1.0.3
 
 [English instructions](README.en.md)
 
@@ -8,6 +8,11 @@ i systemd. Pillow zapewnia miniaturki. Wtyczka korzysta z lokalnej usługi
 `jellyfin.service`. Nie obsługuje kontenerów ani zdalnych serwerów Jellyfina.
 
 ## Aktualizacje wtyczki
+
+Lokalne kompilacje mają czwarty człon, np. `1.0.2.23`. Można je instalować
+ręcznie. Opcja `--force` wymaga zgodności wszystkich czterech liczb.
+Aktualizator pomija publiczne `1.0.2`, a nowsze wydanie `1.0.3` zaoferuje normalnie.
+Z GitHuba pobiera wyłącznie stabilne wydania trzyczłonowe.
 
 Wersję 1.0.0 zaktualizuj jednorazowo instalatorem. Od wersji 1.0.1 panel
 **Aktualizacje** sprawdza stabilne wydania na GitHubie co 24 godziny przy
@@ -24,15 +29,15 @@ Jeśli brakuje zależności, użyj zwykłego instalatora i sprawdź komunikaty.
 ## Instalator uniwersalny
 
 Zakończ edycję i poczekaj na zakończenie operacji serwera. Pobierz z
-[wydania 1.0.2](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.2)
-plik `Cockpit-Jellyfin-CLI-Installer-1.0.2.sh`. Wykonaj w katalogu pobierania
+[wydania 1.0.3](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/tag/v1.0.3)
+plik `Cockpit-Jellyfin-CLI-Installer-1.0.3.sh`. Wykonaj w katalogu pobierania
 
 ```sh
-bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh
+bash Cockpit-Jellyfin-CLI-Installer-1.0.3.sh
 ```
 
 Na pulpicie Linux x86-64 można też nadać plikowi
-`Cockpit-Jellyfin-GUI-Installer-1.0.2-x86_64.AppImage` prawo wykonywania
+`Cockpit-Jellyfin-GUI-Installer-1.0.3-x86_64.AppImage` prawo wykonywania
 i uruchomić go dwuklikiem. W razie problemu z FUSE uruchom go z opcją
 `--appimage-extract-and-run`. Oba pliki zawierają te same paczki.
 
@@ -52,7 +57,7 @@ Opcje `--check` i `--verify` sprawdzają system i paczkę. Do `--install`,
 `--update` oraz `--uninstall` użyj sudo. Aktualizacja wymaga zainstalowanej wtyczki.
 
 Aby wgrać inną kompilację tej samej wersji, wybierz **Zainstaluj ponownie tę samą wersję**
-w GUI lub menu terminala. W CLI użyj `sudo bash ./Cockpit-Jellyfin-CLI-Installer-1.0.2.sh --force`
+w GUI lub menu terminala. W CLI użyj `sudo bash ./Cockpit-Jellyfin-CLI-Installer-1.0.3.sh --force`
 (podstaw nazwę swojego pliku). Działa również `--update --force`. Instalator wymaga
 zgodnej wersji, weryfikuje sumę SHA-256 i zachowuje blokadę obniżenia wersji.
 
@@ -72,7 +77,7 @@ Pakiet jest przeznaczony dla lokalnej usługi Jellyfina zarządzanej przez syste
 Przy samodzielnym budowaniu na Debianie lub Ubuntu możesz użyć lokalnej paczki
 
 ```sh
-sudo apt install ./cockpit-jellyfin-db-editor_1.0.2_all.deb
+sudo apt install ./cockpit-jellyfin-db-editor_1.0.3_all.deb
 ```
 
 Po aktualizacji odśwież stronę Cockpita. Przed przeładowaniem zakończ pracę
@@ -112,7 +117,7 @@ Historia jest odczytywana na żądanie po 50 wpisów. Baza historii ma limit
 Cockpita i służy wyłącznie do identyfikacji operacji.
 
 Wybierz Odinstaluj w instalatorze lub wykonaj
-`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.2.sh --uninstall`.
+`sudo bash Cockpit-Jellyfin-CLI-Installer-1.0.3.sh --uninstall`.
 Usunięcie pakietu pozostawia dane Jellyfina, backupy, historię i ustawienia.
 
 W trybie administratora odświeżanie statusu sprawdza też, czy inna sesja
@@ -206,3 +211,20 @@ wybierz **Wyczyść w kopii roboczej** i potwierdź. Możesz użyć porównania
 lub cofnięcia. Dopiero wysłanie zmian z uprawnieniami administratora
 uruchamia podmianę bazy. Przed pierwszym testem pozostaw włączony backup.
 Jeśli zestaw osieroconych wierszy się zmieni, operacja zostanie przerwana.
+
+## Weryfikacja aktualizacji
+
+Aktualizacja z panelu wymaga python3-cryptography, podpisu Ed25519 instalatora CLI
+(plik `.sh.sig`) i zgodności SHA-256. Brak przypisanego klucza publicznego blokuje
+aktualizację. Ręczna instalacja skryptu nie weryfikuje jego własnego podpisu.
+Limit importu kopii to 32 GiB.
+
+### Zabezpieczenia w 1.0.3
+
+Instalator i operacje administracyjne korzystają z tej samej blokady od pierwszej instalacji.
+Przy imporcie kopii walidator SQLite działa bez roota i potrzebuje miejsca na dodatkową kopię
+w `/var/tmp` oraz 64 MiB zapasu. Limit czasu to 5 minut. Pliki źródłowe pozostają bez zmian.
+Diagnostyka techniczna dla administratora jest dostępna przez
+`sudo journalctl -t cockpit-jellyfin-db-editor` lub w lokalnym dzienniku authpriv.
+
+Jeśli SQLite wymaga dostępu do WAL, włącz dostęp administracyjny i ponów próbę. Konto usługi tworzy kopię bez zatrzymywania Jellyfina. Edycja działa na koncie logowania. Własne ścieżki nie korzystają z pomocnika.

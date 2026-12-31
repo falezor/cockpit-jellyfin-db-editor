@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$(realpath -m "${1:-$here/../dist/cockpit}")
 name=cockpit-jellyfin-db-editor
 version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$here/../cockpit/manifest.json")
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]]
+[[ $version =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(\.[0-9]{1,6}|-rc[0-9]+)?$ ]]
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
@@ -23,7 +23,7 @@ Release: 1
 Summary: Jellyfin database editor for Cockpit
 License: MIT
 BuildArch: noarch
-Requires: cockpit-bridge, cockpit-system, systemd, python3 >= 3.10
+Requires: cockpit-bridge, cockpit-system, systemd, python3 >= 3.10, python3-cryptography
 Recommends: python3-pillow
 AutoReqProv: no
 %description
@@ -47,7 +47,7 @@ pkgrel=1
 pkgdesc='Jellyfin database editor for Cockpit'
 arch=('any')
 license=('MIT')
-depends=('cockpit' 'systemd' 'python>=3.10' 'python-pillow')
+depends=('cockpit' 'systemd' 'python>=3.10' 'python-pillow' 'python-cryptography')
 source=('$name-$version.tar.gz')
 sha256sums=('$(sha256sum "$name-$version.tar.gz" | cut -d' ' -f1)')
 package() {

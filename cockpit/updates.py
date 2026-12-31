@@ -22,10 +22,41 @@ DAY = 86400
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"}
 
 
-def version(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", value):
+# Pin raw Ed25519 public keys here before distributing a release.
+# During rotation, ship both keys in a transition release signed by the old key.
+UPDATE_KEYS = ("7dcf869c2711f1096dd5351c9b0d2d5c4388b2cf953db660c7f6d0d896b64f08",)
+
+
+def signature_message(version, name, size, digest):
+    return f"JF-UPDATE-1\n{REPO}\n{version}\n{name}\n{size}\n{digest}\n".encode("ascii")
+
+
+def verify_update(signature, version, name, size, digest):
+    if not UPDATE_KEYS or len(signature) != 64:
+        raise ValueError("Missing update trust key or signature")
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError as exc:
+        raise ValueError("Update verification requires cryptography") from exc
+    message = signature_message(version, name, size, digest)
+    for key in UPDATE_KEYS:
+        try:
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(key)).verify(signature, message)
+            return
+        except InvalidSignature:
+            continue
+    raise ValueError("Untrusted update signature")
+
+
+def version(value, *, stable=False):
+    """The fourth component is local only. GitHub targets must be X.Y.Z."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2,3}", value):
+        raise ValueError("Invalid version")
+    parts = tuple(map(int, value.split(".")))
+    if stable and len(parts) != 3:
         raise ValueError("Invalid stable version")
-    return tuple(map(int, value.split(".")))
+    return parts
 
 
 def installed():
@@ -56,7 +87,7 @@ def release():
     if data["draft"] is not False or data["prerelease"] is not False or not tag.startswith("v"):
         raise ValueError("Not a public stable release")
     latest = tag[1:]
-    version(latest)
+    version(latest, stable=True)
     name = f"Cockpit-Jellyfin-CLI-Installer-{latest}.sh"
     url = f"https://github.com/{REPO}/releases/download/{tag}/{name}"
     for asset in data["assets"]:
@@ -77,6 +108,11 @@ def check(action, folder):
         try:
             state = json.loads(file.read_bytes())
             enabled = state.get("enabled") is not False
+            if state.get("latest"):
+                try:
+                    version(state["latest"], stable=True)
+                except ValueError:
+                    state = {}
             if state.get("current") != current or not isinstance(state.get("last"), int):
                 state = {}
         except (OSError, ValueError, AttributeError):
@@ -125,11 +161,13 @@ def unpack(raw, family):
 
 
 def install(target, digest):
-    if os.geteuid() != 0 or version(target) <= version(installed()):
+    if os.geteuid() != 0 or version(target, stable=True) <= version(installed()):
         raise PermissionError("Requires administrative access and a newer version")
     asset = release()
     if asset["latest"] != target or asset["digest"] != digest:
         raise ValueError("Release changed")
+    verify_update(fetch(asset["url"] + ".sig", 64), target, asset["url"].rsplit("/", 1)[1],
+                  asset["size"], digest)
     raw = fetch(asset["url"], asset["size"])
     if len(raw) != asset["size"] or hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("Installer verification failed")
@@ -154,7 +192,7 @@ if __name__ == "__main__":
     if action in ("auto", "check", "disable", "enable"):
         print(json.dumps(check(action, Path.home() / ".cache/cockpit-jellyfin-db-editor")))
     elif action == "install" and os.geteuid() == 0 and len(args) == 2:
-        version(args[0])
+        version(args[0], stable=True)
         if not re.fullmatch("[a-f0-9]{64}", args[1]):
             raise ValueError("Invalid checksum")
         # A disconnected browser must not interrupt a native package transaction.

@@ -19,6 +19,34 @@ OPTIONS = {
 }
 
 
+def diagnostic(exc):
+    """Keep details in the local journal, never send a traceback to a browser."""
+    import syslog
+    import traceback
+    try:
+        # Stack locations only; do not capture request bodies or local values.
+        frames = traceback.extract_tb(exc.__traceback__)[-5:]
+        context = " > ".join(f"{Path(f.filename).name}:{f.lineno}:{f.name}" for f in frames)
+        syslog.openlog("cockpit-jellyfin-db-editor", syslog.LOG_PID, syslog.LOG_AUTHPRIV)
+        syslog.syslog(syslog.LOG_ERR, f"{type(exc).__name__} errno={getattr(exc, 'errno', None)} "
+                      f"sqlite={getattr(exc, 'sqlite_errorname', None)} {context}")
+    except Exception:
+        pass
+    text = str(exc)
+    for prefix in ("Recovery incomplete", "Incompatible database schema", "Database changed ",
+                   "Database replaced", "Storage changed", "Storage unavailable",
+                   "Repair preview changed", "Cleanup no longer matches", "Backup list changed",
+                   "Another operation is running", "Invalid SQLite", "Invalid .jfbackup",
+                   "Invalid database path", "Cannot read database file"):
+        if text.startswith(prefix):
+            return prefix
+    if (isinstance(exc, OSError) and exc.errno == 28) or 'free space' in text.lower():
+        return "Insufficient free space"
+    if text.startswith(("Record changed:", "Dependent record changed:")):
+        return "Record changed: conflict"
+    return "Operation failed"
+
+
 def settings_path():
     return Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".config/cockpit-jellyfin-db-editor/settings.json"
 
@@ -32,6 +60,8 @@ def preferences(values=None):
         except (OSError, ValueError):
             values = {}
     if not isinstance(values, dict):
+        if saving:
+            raise ValueError("Invalid preferences")
         values = {}
     result = {}
     for key, allowed in OPTIONS.items():
@@ -148,9 +178,12 @@ def server_version():
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--settings":
         try:
-            print(json.dumps(preferences(json.loads(sys.argv[2]))))
+            values = json.loads(sys.argv[2])
+            if not isinstance(values, dict):
+                raise ValueError("Invalid preferences")
+            print(json.dumps(preferences(values)))
         except (ValueError, OSError) as exc:
-            sys.exit(str(exc))
+            sys.exit(diagnostic(exc))
         return
     uid = os.geteuid()
     try:

@@ -9,6 +9,9 @@ import os
 from pathlib import Path
 import runpy
 import select
+import secrets
+import socket
+import struct
 import sqlite3
 import subprocess
 import sys
@@ -20,6 +23,9 @@ TYPES = ("Movie", "Series", "Season", "Episode", "Video", "MusicVideo",
          "Audio", "MusicAlbum", "AudioBook", "Book", "Photo", "Trailer")
 LIMIT = 50
 REPAIR = runpy.run_path(str(Path(__file__).with_name("jf_repair.py")))
+
+
+diagnostic = runpy.run_path(str(Path(__file__).with_name("diagnostics.py")))["diagnostic"]
 
 
 class SourceChanged(Exception):
@@ -48,8 +54,45 @@ def configure(work):
     work.create_function("fold", 1, lambda s: str(s or "").casefold(), deterministic=True)
 
 
+def peer_uid(conn):
+    return struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+
+
 @contextmanager
-def working_copy(path, service_state):
+def service_copy(path):
+    # One Linux abstract socket per channel. No database travels through the browser.
+    token = secrets.token_hex(32)
+    with tempfile.TemporaryDirectory(prefix="jf-channel-") as directory:
+        private = Path(directory) / "snapshot.db"
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind("\0jf-copy-" + token)
+            listener.listen(1)
+            listener.settimeout(30)
+            send({"snapshot": token, "source": identity(path)})
+            conn, _ = listener.accept()
+            with conn:
+                if peer_uid(conn) != 0:
+                    raise PermissionError("Expected administrative helper")
+                conn.settimeout(260)
+                with conn.makefile("rb") as stream, private.open("xb") as out:
+                    header = stream.read(8)
+                    if len(header) != 8 or int.from_bytes(header, "big") < 512:
+                        raise SourceChanged
+                    remaining = int.from_bytes(header, "big")
+                    while remaining:
+                        chunk = stream.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            raise SourceChanged
+                        out.write(chunk)
+                        remaining -= len(chunk)
+        with closing(sqlite3.connect("")) as work:
+            snapshot(private, work)
+            private.unlink()
+            yield work
+
+
+@contextmanager
+def working_copy(path, service_state, allow_service=False):
     # Keep SQLite's online backup for live databases, including committed WAL pages.
     with closing(sqlite3.connect("")) as work:
         try:
@@ -57,12 +100,17 @@ def working_copy(path, service_state):
         except sqlite3.OperationalError as exc:
             # Python 3.10 does not expose sqlite_errorname.
             code = getattr(exc, "sqlite_errorname", None)
-            if code not in ("SQLITE_READONLY_DIRECTORY", "SQLITE_READONLY") and not (
+            if not (code or "").startswith("SQLITE_READONLY") and not (
                     code is None and "readonly database" in str(exc)):
                 raise
         else:
             yield work
             return
+
+    if allow_service and service_state() == "active":
+        with service_copy(path) as work:
+            yield work
+        return
 
     # A cleanly stopped WAL database can lack both sidecars. Stage a single
     # private copy and never bypass locking on the original Jellyfin database.
@@ -235,6 +283,8 @@ def thumbnail(filename, roots, large=False):
         return None
     try:
         from PIL import Image
+        if not isinstance(filename, (str, Path)) or not Path(filename).is_absolute():
+            return None
         path = Path(filename).resolve(strict=True)
         if path.suffix.lower() not in (".jpeg", ".jpg", ".png", ".webp"):
             return None
@@ -244,13 +294,22 @@ def thumbnail(filename, roots, large=False):
         if not stat.S_ISREG(info.st_mode) or info.st_size > 16 * 1024**2:
             return None
         size = (360, 540) if large else (68, 96)
-        with Image.open(path, formats=("JPEG", "PNG", "WEBP")) as img:
-            if img.width * img.height > 24000000:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            if not os.path.samestat(info, os.fstat(fd)) or Path(os.readlink(f"/proc/self/fd/{fd}")) != path:
+                return None
+            raw = source.read(16 * 1024**2 + 1)
+        if len(raw) != info.st_size:
+            return None
+        with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP")) as img:
+            if max(img.size) > 16384 or img.width * img.height > 24000000:
                 return None
             img.draft("RGB", size)
             img.thumbnail(size)
             buf = io.BytesIO()
-            img.convert("RGB").save(buf, "JPEG", quality=78)
+            clean = img.convert("RGB")
+            clean.info.clear()
+            clean.save(buf, "JPEG", quality=78)
             return base64.b64encode(buf.getvalue()).decode("ascii")
     except (ImportError, OSError, ValueError, RuntimeError, SyntaxError):
         return None
@@ -290,10 +349,12 @@ class Catalog:
                     continue
                 if not isinstance(data, dict):
                     continue
-                for folder in data.get("PhysicalFolderIds") or []:
-                    if folder and uid not in by_folder[norm(folder)]:
+                folder_ids = data.get("PhysicalFolderIds")
+                for folder in folder_ids if isinstance(folder_ids, list) else []:
+                    if isinstance(folder, str) and folder and uid not in by_folder[norm(folder)]:
                         by_folder[norm(folder)].append(uid)
-                for path in data.get("PhysicalLocationsList") or []:
+                locations_list = data.get("PhysicalLocationsList")
+                for path in locations_list if isinstance(locations_list, list) else []:
                     if isinstance(path, str) and path.startswith("/"):
                         locations[path.rstrip("/")] = uid
         folders = sorted(locations, key=len, reverse=True)
@@ -345,7 +406,7 @@ class Catalog:
             self.groups[group] = self.items[group]
         if work.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='BaseItemImageInfos'").fetchone():
             for uid, path in work.execute("SELECT ItemId,Path FROM BaseItemImageInfos WHERE ImageType IN (0,5) ORDER BY ImageType"):
-                if uid in self.items and path:
+                if uid in self.items and isinstance(path, str) and path:
                     self.images.setdefault(uid, path.replace("%MetadataPath%", str(data_dir / "metadata"))
                                            .replace("%AppDataPath%", str(data_dir)))
         self.remembered = {}
@@ -545,7 +606,33 @@ def fingerprint(db, uid):
     return hashlib.sha256(repr(row).encode()).hexdigest() if row else None
 
 
+@contextmanager
+def query_memory(db):
+    if hasattr(db, "setlimit"):
+        yield
+        return
+    # Python 3.10 lacks Connection.setlimit. Each channel has a dedicated
+    # single-threaded Linux process. Cap its growth for this query only.
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    current = int(Path("/proc/self/statm").read_text().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+    cap = min(v for v in (current + (96 << 20), soft, hard) if v != resource.RLIM_INFINITY)
+    resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_AS, (soft, hard))
+
+
 def query_copy(db, sql):
+    try:
+        with query_memory(db):
+            return bounded_query(db, sql)
+    except MemoryError:
+        raise ValueError("invalidQuery") from None
+
+
+def bounded_query(db, sql):
     """Run a bounded read query without exposing write or extension APIs."""
     if not isinstance(sql, str) or not sql.strip() or len(sql) > 16000:
         raise ValueError("invalidQuery")
@@ -653,6 +740,24 @@ def clean_orphans(db, expected):
         deleted = db.execute(f"DELETE FROM {clause}").rowcount
         if deleted != count or db.total_changes - before != count:
             raise ValueError("protected")
+
+
+def validate_request(req):
+    if not isinstance(req, dict):
+        raise ValueError("invalidField")
+    for kind, keys in ((str, "action query type group lib issue uid detail digest sql"),
+                       (bool, "scan problems thumbnails whole"),
+                       (int, "offset start page count limit minutes")):
+        for key in keys.split():
+            if key in req and type(req[key]) is not kind:
+                raise ValueError("invalidField")
+    if "ids" in req and (not isinstance(req["ids"], list) or not all(isinstance(i, str) for i in req["ids"])):
+        raise ValueError("invalidField")
+    if "fields" in req and (not isinstance(req["fields"], dict) or
+                            not all(isinstance(v, str) for v in req["fields"].values())):
+        raise ValueError("invalidField")
+    if "plan" in req and not isinstance(req["plan"], dict):
+        raise ValueError("invalidField")
 
 
 class Editor:
@@ -776,6 +881,7 @@ class Editor:
         self.history.append(before)
 
     def handle(self, request):
+        validate_request(request)
         req = dict(request)
         action = req.get("action")
         pending, self.pending = self.pending, None
@@ -820,7 +926,8 @@ class Editor:
                     return {"sqlResult": {"script": change_sql(self.work, self.changes)}}
                 return {"sqlResult": query_copy(self.work, req.get("sql"))}
             except (ValueError, sqlite3.Error) as exc:
-                return {"sqlResult": {"error": str(exc)}}
+                diagnostic(exc)
+                return {"sqlResult": {"error": "Invalid or unsupported query"}}
         if action == "prepareUpload":
             if not (self.changes or self.cleanup) or not self.source_id:
                 raise ValueError("protected")
@@ -883,7 +990,8 @@ def session(path, settings=None):
     settings = settings or {}
     minutes = settings.get("minutes", 30)
     source_id = identity(path)
-    with working_copy(path, lambda: config["service_status"]()["state"]) as work:
+    with working_copy(path, lambda: config["service_status"]()["state"],
+                      allow_service=not settings.get("custom")) as work:
         if source_id != identity(path):
             raise SourceChanged
         editor = Editor(work, path.parent.parent, None if settings.get("custom") else source_id)
@@ -898,7 +1006,12 @@ def session(path, settings=None):
             if not line:
                 return
             try:
+                if not line.endswith("\n") and len(line) == 8 * 1024 * 1024:
+                    while line and not line.endswith("\n"):
+                        line = sys.stdin.readline(65536)
+                    raise ValueError("tooMany")
                 request = json.loads(line)
+                validate_request(request)
                 if request.get("action") == "prepareUpload" and editor.source_id:
                     try:
                         if identity(path) != editor.source_id:
@@ -913,14 +1026,15 @@ def session(path, settings=None):
                     send({"extended": True})
                 else:
                     send(editor.handle(request))
-            except ValueError as exc:
+            except (ValueError, RecursionError, TypeError, KeyError, OverflowError) as exc:
                 if exc.args and exc.args[0] == "unsafeDisk":
                     send({"rejected": "unsafeDisk", "state": exc.args[1], "reason": exc.args[2]})
                 else:
                     send({"rejected": str(exc) if str(exc) in ("invalidField", "protected", "tooMany",
                           "orphanConflict", "repairConflict", "separateCleanup", "storageChanged") else "failedEdit"})
             except sqlite3.Error as exc:
-                send({"rejected": "failedEdit", "reason": str(exc)})
+                diagnostic(exc)
+                send({"rejected": "failedEdit"})
         send({"error": "expired"})
 
 
@@ -933,7 +1047,6 @@ if __name__ == "__main__":
         send({"error": "timeout"})
     except SourceChanged:
         send({"error": "unstable"})
-    except OSError as exc:
-        send({"error": "sqlite", "detail": str(exc)})
-    except sqlite3.Error as exc:
-        send({"error": "sqlite", "detail": str(exc)})
+    except (OSError, sqlite3.Error) as exc:
+        diagnostic(exc)
+        send({"error": "sqlite"})
